@@ -4,7 +4,7 @@ from models.student import Student
 from models.exam import Exam
 from models.seat import Seat
 from models.seating_allocation import SeatingAllocation
-import random
+from collections import defaultdict
 
 allocation_bp = Blueprint('allocation', __name__)
 
@@ -39,22 +39,41 @@ def generate_allocation():
                 "error":   f"No students found for sem={exam.sem}, branch={exam.branch}"
             }), 404
 
-        random.shuffle(students)
+        # Sort students by USN ascending
+        students = sorted(students, key=lambda s: s.usn)
 
-        # Get seats not already used in any exam on same date
+        # Get seats already used on same date
         used_seat_ids = db.session.query(SeatingAllocation.seat_id)\
             .join(Exam, SeatingAllocation.exam_id == Exam.id)\
             .filter(Exam.date == exam.date)\
             .all()
         used_seat_ids = [s[0] for s in used_seat_ids]
 
-        available_seats = Seat.query.filter(
+        # Fetch available seats
+        available_seats_raw = Seat.query.filter(
             Seat.seat_id.notin_(used_seat_ids)
         ).order_by(
             Seat.room_id,
             Seat.bench_number,
             Seat.seat_position
         ).all()
+
+        # Reorder column-wise:
+        # Fill seat position 1 (left column) top to bottom first,
+        # then seat position 2 (right column) top to bottom
+        room_seats = defaultdict(lambda: defaultdict(list))
+        for seat in available_seats_raw:
+            room_seats[seat.room_id][seat.seat_position].append(seat)
+
+        available_seats = []
+        for room_id in sorted(room_seats.keys()):
+            positions = sorted(room_seats[room_id].keys())
+            for pos in positions:
+                for seat in sorted(
+                    room_seats[room_id][pos],
+                    key=lambda s: s.bench_number
+                ):
+                    available_seats.append(seat)
 
         if len(available_seats) < len(students):
             return jsonify({
