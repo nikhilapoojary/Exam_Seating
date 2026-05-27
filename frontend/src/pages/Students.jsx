@@ -11,6 +11,7 @@ const { Title } = Typography
 export default function Students() {
     const [students, setStudents] = useState([])
     const [loading, setLoading] = useState(false)
+    const [fileList, setFileList] = useState([])
     const [uploading, setUploading] = useState(false)
 
     const fetchStudents = async () => {
@@ -27,23 +28,43 @@ export default function Students() {
 
     useEffect(() => { fetchStudents() }, [])
 
-    const handleUpload = async ({ file }) => {
+    const handleUpload = async () => {
+        if (fileList.length === 0) return
+        
         const formData = new FormData()
-        formData.append('file', file)
+        fileList.forEach(file => {
+            // Antd Upload wraps the File object in originFileObj
+            formData.append('files', file.originFileObj || file)
+        })
+        
         setUploading(true)
         try {
             const res = await API.post('/api/students/upload', formData)
             if (res.data.success) {
                 message.success(res.data.message)
+                setFileList([])
                 fetchStudents()
             } else {
                 message.error(res.data.error)
             }
-        } catch {
-            message.error('Upload failed')
+        } catch (error) {
+            message.error(error.response?.data?.error || error.message || 'Upload failed')
         } finally {
             setUploading(false)
         }
+    }
+
+    const uploadProps = {
+        onRemove: (file) => {
+            setFileList(prev => prev.filter(item => item.uid !== file.uid))
+        },
+        beforeUpload: (file) => {
+            setFileList(prev => [...prev, file])
+            return false // Prevent automatic upload
+        },
+        fileList,
+        multiple: true,
+        accept: ".xlsx"
     }
 
     const handleDelete = async (usn) => {
@@ -85,21 +106,20 @@ export default function Students() {
         <div>
             <Title level={3}>Students</Title>
             <Card style={{ marginBottom: 16 }}>
-                <Space direction="vertical">
-                    <div><b>Upload Excel file</b> with columns: usn, name, sem, branch</div>
-                    <Upload
-                        accept=".xlsx"
-                        showUploadList={false}
-                        customRequest={handleUpload}
-                    >
-                        <Button
-                            icon={<UploadOutlined />}
-                            loading={uploading}
-                            type="primary"
-                        >
-                            {uploading ? 'Uploading...' : 'Upload Students Excel'}
-                        </Button>
+                <Space direction="vertical" style={{ width: '100%' }}>
+                    <div><b>Upload Excel files</b> with columns: usn, name, sem, branch</div>
+                    <Upload {...uploadProps}>
+                        <Button icon={<UploadOutlined />}>Select Excel Files</Button>
                     </Upload>
+                    <Button
+                        type="primary"
+                        onClick={handleUpload}
+                        disabled={fileList.length === 0}
+                        loading={uploading}
+                        style={{ marginTop: 8 }}
+                    >
+                        {uploading ? 'Uploading...' : 'Upload Selected Files'}
+                    </Button>
                 </Space>
             </Card>
 

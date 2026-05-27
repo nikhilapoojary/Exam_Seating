@@ -20,47 +20,73 @@ def get_students():
 @students_bp.route('/api/students/upload', methods=['POST'])
 def upload_students():
     try:
-        if 'file' not in request.files:
+        # Check for multiple files
+        files = request.files.getlist('files')
+        
+        # Fallback to single 'file' key if present
+        if not files and 'file' in request.files:
+            files = [request.files['file']]
+            
+        if not files or len(files) == 0 or all(f.filename == '' for f in files):
             return jsonify({"success": False, "error": "No file uploaded"}), 400
 
-        file = request.files['file']
+        total_inserted = 0
+        total_skipped  = 0
+        
+        for file in files:
+            if not file.filename.endswith('.xlsx'):
+                return jsonify({"success": False, "error": f"Only .xlsx files allowed. Invalid file: {file.filename}"}), 400
 
-        if not file.filename.endswith('.xlsx'):
-            return jsonify({"success": False, "error": "Only .xlsx files allowed"}), 400
+            df = pd.read_excel(file)
+            
+            # Convert column names to string, lowercase, and strip whitespace
+            df.columns = df.columns.astype(str).str.lower().str.strip()
 
-        df = pd.read_excel(file)
-        df.columns = df.columns.str.lower().str.strip()
+            required_cols = ['usn', 'name', 'sem', 'branch']
+            missing = [c for c in required_cols if c not in df.columns]
+            
+            if missing:
+                # If headers are missing, the user likely uploaded a headerless Excel file.
+                # Re-read the file without headers so we don't lose the first row of data.
+                file.seek(0)
+                df = pd.read_excel(file, header=None)
+                if len(df.columns) >= 4:
+                    df = df.iloc[:, :4] # Assume first 4 columns are usn, name, sem, branch
+                    df.columns = required_cols
+                else:
+                    return jsonify({
+                        "success": False,
+                        "error":   f"File {file.filename} must have at least 4 columns (USN, Name, Sem, Branch)."
+                    }), 400
 
-        required_cols = ['usn', 'name', 'sem', 'branch']
-        missing = [c for c in required_cols if c not in df.columns]
-        if missing:
-            return jsonify({
-                "success": False,
-                "error":   f"Missing columns: {missing}. Required: {required_cols}"
-            }), 400
+            for _, row in df.iterrows():
+                # Safely parse semester. If it's a string like 'Semester' (a misspelled header), skip it.
+                try:
+                    sem_val = int(row['sem'])
+                except (ValueError, TypeError):
+                    total_skipped += 1
+                    continue
 
-        inserted = 0
-        skipped  = 0
-        for _, row in df.iterrows():
-            existing = Student.query.get(str(row['usn']))
-            if existing:
-                skipped += 1
-                continue
-            student = Student(
-                usn    = str(row['usn']).strip(),
-                name   = str(row['name']).strip(),
-                sem    = int(row['sem']),
-                branch = str(row['branch']).strip()
-            )
-            db.session.add(student)
-            inserted += 1
+                existing = Student.query.get(str(row['usn']).strip())
+                if existing:
+                    total_skipped += 1
+                    continue
+                
+                student = Student(
+                    usn    = str(row['usn']).strip(),
+                    name   = str(row['name']).strip(),
+                    sem    = sem_val,
+                    branch = str(row['branch']).strip()
+                )
+                db.session.add(student)
+                total_inserted += 1
 
         db.session.commit()
         return jsonify({
             "success":  True,
-            "message":  f"{inserted} students inserted, {skipped} skipped",
-            "inserted": inserted,
-            "skipped":  skipped
+            "message":  f"{total_inserted} students inserted, {total_skipped} skipped across {len(files)} file(s)",
+            "inserted": total_inserted,
+            "skipped":  total_skipped
         })
 
     except Exception as e:
