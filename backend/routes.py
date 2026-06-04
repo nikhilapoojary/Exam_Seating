@@ -921,47 +921,196 @@ def download_session_excel():
         if not allocations:
             return jsonify({"success": False, "error": "No allocations found for this session."}), 404
 
-        output    = io.BytesIO()
-        workbook  = xlsxwriter.Workbook(output, {'in_memory': True})
-        worksheet = workbook.add_worksheet('Seating Chart')
+        # Group allocations by room_id
+        room_allocations = defaultdict(list)
+        for a in allocations:
+            if a.seat:
+                room_allocations[a.seat.room_id].append(a)
 
-        title_fmt  = workbook.add_format({'bold': True, 'font_size': 14, 'align': 'center'})
-        header_fmt = workbook.add_format({'bold': True, 'bg_color': '#003366', 'font_color': 'white', 'border': 1})
-        cell_fmt   = workbook.add_format({'border': 1})
-        alt_fmt    = workbook.add_format({'border': 1, 'bg_color': '#f0f4ff'})
+        room_ids = list(room_allocations.keys())
+        classrooms = Classroom.query.filter(Classroom.room_id.in_(room_ids)).order_by(Classroom.room_number).all()
 
-        worksheet.merge_range(
-            'A1:I1',
-            f"Seating Chart — Session: {date_str} {session}",
-            title_fmt
-        )
+        output = io.BytesIO()
+        workbook = xlsxwriter.Workbook(output, {'in_memory': True})
 
-        headers = ['#', 'USN', 'Student Name', 'Branch', 'Sem', 'Subject', 'Room', 'Bench No.', 'Seat Position']
-        for col, h in enumerate(headers):
-            worksheet.write(1, col, h, header_fmt)
+        branch_colors = {
+            'CSE': '#e6f7ff',
+            'CSBS': '#f6ffed',
+            'AIML': '#fff7e6',
+            'CSDS': '#f9f0ff',
+            'ISE': '#fff0f6',
+            'ECE': '#fcffe6',
+            'ME': '#f5f5f5',
+            'CV': '#fff2e8'
+        }
 
-        worksheet.set_column('A:A', 5)
-        worksheet.set_column('B:B', 18)
-        worksheet.set_column('C:C', 25)
-        worksheet.set_column('D:D', 12)
-        worksheet.set_column('E:E', 8)
-        worksheet.set_column('F:F', 15)
-        worksheet.set_column('G:G', 12)
-        worksheet.set_column('H:H', 12)
-        worksheet.set_column('I:I', 15)
+        title_fmt = workbook.add_format({
+            'bold': True,
+            'font_size': 11,
+            'align': 'center',
+            'valign': 'vcenter',
+            'bg_color': '#001529',
+            'font_color': 'white',
+            'border': 1
+        })
 
-        for i, a in enumerate(allocations):
-            row = i + 2
-            fmt = cell_fmt if i % 2 == 0 else alt_fmt
-            worksheet.write(row, 0, i + 1, fmt)
-            worksheet.write(row, 1, a.usn, fmt)
-            worksheet.write(row, 2, a.student.name if a.student else '', fmt)
-            worksheet.write(row, 3, a.student.branch if a.student else '', fmt)
-            worksheet.write(row, 4, a.student.sem if a.student else '', fmt)
-            worksheet.write(row, 5, a.exam.subject if a.exam else '', fmt)
-            worksheet.write(row, 6, a.seat.classroom.room_number if (a.seat and a.seat.classroom) else f"Room {a.seat.room_id}" if a.seat else '', fmt)
-            worksheet.write(row, 7, a.seat.bench_number if a.seat else '', fmt)
-            worksheet.write(row, 8, f"Seat {a.seat.seat_position}" if a.seat else '', fmt)
+        left_hdr_fmt = workbook.add_format({
+            'bold': True,
+            'align': 'center',
+            'valign': 'vcenter',
+            'bg_color': '#bae7ff',
+            'border': 1,
+            'font_size': 10
+        })
+
+        mid_hdr_fmt = workbook.add_format({
+            'bold': True,
+            'align': 'center',
+            'valign': 'vcenter',
+            'bg_color': '#d9f7be',
+            'border': 1,
+            'font_size': 10
+        })
+
+        right_hdr_fmt = workbook.add_format({
+            'bold': True,
+            'align': 'center',
+            'valign': 'vcenter',
+            'bg_color': '#ffe7ba',
+            'border': 1,
+            'font_size': 10
+        })
+
+        label_fmt = workbook.add_format({
+            'bold': True,
+            'align': 'center',
+            'valign': 'vcenter',
+            'bg_color': '#fafafa',
+            'border': 1,
+            'font_size': 9
+        })
+
+        empty_fmt = workbook.add_format({
+            'align': 'center',
+            'valign': 'vcenter',
+            'font_color': '#808080',
+            'border': 1,
+            'font_size': 9
+        })
+
+        seat_formats = {}
+        def get_seat_format(branch):
+            if branch not in seat_formats:
+                bg = branch_colors.get(branch, '#ffffff')
+                seat_formats[branch] = workbook.add_format({
+                    'border': 1,
+                    'align': 'center',
+                    'valign': 'vcenter',
+                    'text_wrap': True,
+                    'bg_color': bg,
+                    'font_size': 9
+                })
+            return seat_formats[branch]
+
+        for classroom in classrooms:
+            worksheet = workbook.add_worksheet(f"Room {classroom.room_number}")
+            L = classroom.left_benches or 0
+            M = classroom.middle_benches or 0
+            R = classroom.right_benches or 0
+            spb = classroom.seats_per_bench or 2
+            max_benches = max(L, M, R)
+
+            alloc_map = {}
+            for a in room_allocations[classroom.room_id]:
+                if a.seat:
+                    alloc_map[(a.seat.bench_number, a.seat.seat_position)] = a
+
+            # Set column widths
+            worksheet.set_column(0, 0, 8) # Left Label
+            for col in range(1, spb + 1):
+                worksheet.set_column(col, col, 20) # Left Seats
+            worksheet.set_column(spb + 1, spb + 1, 3) # Spacer 1
+            worksheet.set_column(spb + 2, spb + 2, 8) # Middle Label
+            for col in range(spb + 3, 2 * spb + 3):
+                worksheet.set_column(col, col, 20) # Middle Seats
+            worksheet.set_column(2 * spb + 3, 2 * spb + 3, 3) # Spacer 2
+            worksheet.set_column(2 * spb + 4, 2 * spb + 4, 8) # Right Label
+            for col in range(2 * spb + 5, 3 * spb + 5):
+                worksheet.set_column(col, col, 20) # Right Seats
+
+            # Set Row Heights
+            worksheet.set_row(0, 28)
+            worksheet.set_row(1, 20)
+
+            # Write Title Row
+            title_text = f"Room Number: {classroom.room_number}  |  Session: {date_str} ({session})  |  Total Allocated: {len(room_allocations[classroom.room_id])}"
+            worksheet.merge_range(0, 0, 0, 3 * spb + 4, title_text, title_fmt)
+
+            # Write Section Headers
+            worksheet.merge_range(1, 0, 1, spb, "COLUMN 1 (Left)", left_hdr_fmt)
+            worksheet.write(1, spb + 1, "", empty_fmt)
+            worksheet.merge_range(1, spb + 2, 1, 2 * spb + 2, "COLUMN 2 (Middle)", mid_hdr_fmt)
+            worksheet.write(1, 2 * spb + 3, "", empty_fmt)
+            worksheet.merge_range(1, 2 * spb + 4, 1, 3 * spb + 4, "COLUMN 3 (Right)", right_hdr_fmt)
+
+            # Write data rows
+            for i in range(max_benches):
+                row_idx = 2 + i
+                worksheet.set_row(row_idx, 36)
+
+                # LEFT
+                b_left = i + 1
+                if b_left <= L:
+                    worksheet.write(row_idx, 0, f"B{b_left}", label_fmt)
+                    for pos in range(1, spb + 1):
+                        a = alloc_map.get((b_left, pos))
+                        if a:
+                            text_val = f"{a.usn}\n{a.exam.subject}"
+                            worksheet.write(row_idx, pos, text_val, get_seat_format(a.student.branch if a.student else None))
+                        else:
+                            worksheet.write(row_idx, pos, "---", empty_fmt)
+                else:
+                    worksheet.write(row_idx, 0, "", empty_fmt)
+                    for pos in range(1, spb + 1):
+                        worksheet.write(row_idx, pos, "", empty_fmt)
+
+                # Spacer 1
+                worksheet.write(row_idx, spb + 1, "", empty_fmt)
+
+                # MIDDLE
+                b_mid = L + i + 1
+                if i < M:
+                    worksheet.write(row_idx, spb + 2, f"B{b_mid}", label_fmt)
+                    for pos in range(1, spb + 1):
+                        a = alloc_map.get((b_mid, pos))
+                        if a:
+                            text_val = f"{a.usn}\n{a.exam.subject}"
+                            worksheet.write(row_idx, spb + 2 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
+                        else:
+                            worksheet.write(row_idx, spb + 2 + pos, "---", empty_fmt)
+                else:
+                    worksheet.write(row_idx, spb + 2, "", empty_fmt)
+                    for pos in range(1, spb + 1):
+                        worksheet.write(row_idx, spb + 2 + pos, "", empty_fmt)
+
+                # Spacer 2
+                worksheet.write(row_idx, 2 * spb + 3, "", empty_fmt)
+
+                # RIGHT
+                b_right = L + M + i + 1
+                if i < R:
+                    worksheet.write(row_idx, 2 * spb + 4, f"B{b_right}", label_fmt)
+                    for pos in range(1, spb + 1):
+                        a = alloc_map.get((b_right, pos))
+                        if a:
+                            text_val = f"{a.usn}\n{a.exam.subject}"
+                            worksheet.write(row_idx, 2 * spb + 4 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
+                        else:
+                            worksheet.write(row_idx, 2 * spb + 4 + pos, "---", empty_fmt)
+                else:
+                    worksheet.write(row_idx, 2 * spb + 4, "", empty_fmt)
+                    for pos in range(1, spb + 1):
+                        worksheet.write(row_idx, 2 * spb + 4 + pos, "", empty_fmt)
 
         workbook.close()
         output.seek(0)
