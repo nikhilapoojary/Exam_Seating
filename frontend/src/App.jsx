@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import axios from 'axios'
 import {
@@ -52,19 +52,38 @@ function Dashboard() {
     fetchStats()
   }, [])
 
+  // Derive system status from actual data
+  const allReady = stats.students > 0 && stats.classrooms > 0 && stats.exams > 0
+  const noneReady = stats.students === 0 && stats.classrooms === 0 && stats.exams === 0
+  const systemStatus = noneReady ? 'Inactive' : allReady ? 'Ready' : 'Partial'
+  const statusColor = noneReady ? '#ff4d4f' : allReady ? '#52c41a' : '#fa8c16'
+  const statusBg = noneReady ? '#fff1f0' : allReady ? '#f6ffed' : '#fff7e6'
+  const alertType = noneReady ? 'warning' : allReady ? 'success' : 'info'
+  const alertMsg = noneReady
+    ? 'System Inactive — No data found. Please upload students, add classrooms, and schedule exams.'
+    : allReady
+    ? 'System Ready — All data is set up. You can now generate seating allocations.'
+    : 'System Partial — Some data is missing. Add students, classrooms, and exams to proceed.'
+
   const cards = [
     { title: 'Total Students', value: stats.students, icon: <TeamOutlined style={{ fontSize: 32, color: '#1890ff' }} />, color: '#e6f7ff' },
     { title: 'Classrooms', value: stats.classrooms, icon: <HomeOutlined style={{ fontSize: 32, color: '#52c41a' }} />, color: '#f6ffed' },
     { title: 'Exams Scheduled', value: stats.exams, icon: <CalendarOutlined style={{ fontSize: 32, color: '#fa8c16' }} />, color: '#fff7e6' },
-    { title: 'System Status', value: 'Active', icon: <AppstoreOutlined style={{ fontSize: 32, color: '#722ed1' }} />, color: '#f9f0ff' },
+    {
+      title: 'System Status',
+      value: systemStatus,
+      icon: <AppstoreOutlined style={{ fontSize: 32, color: statusColor }} />,
+      color: statusBg,
+      valueStyle: { color: statusColor, fontWeight: 700 }
+    },
   ]
 
   return (
     <div>
       <Title level={3}>Dashboard</Title>
       <Alert
-        message="System Ready — Upload students and exams, then generate seating allocation."
-        type="info"
+        message={alertMsg}
+        type={alertType}
         showIcon
         style={{ marginBottom: 24 }}
       />
@@ -76,7 +95,7 @@ function Dashboard() {
               style={{ background: card.color, borderRadius: 8 }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <Statistic title={card.title} value={card.value} />
+                <Statistic title={card.title} value={card.value} valueStyle={card.valueStyle} />
                 {card.icon}
               </div>
             </Card>
@@ -95,6 +114,8 @@ function Students() {
   const [loading, setLoading] = useState(false)
   const [fileList, setFileList] = useState([])
   const [uploading, setUploading] = useState(false)
+  const [selectedBranch, setSelectedBranch] = useState(null)
+  const [selectedSem, setSelectedSem] = useState(null)
 
   const fetchStudents = async () => {
     setLoading(true)
@@ -111,18 +132,21 @@ function Students() {
   useEffect(() => { fetchStudents() }, [])
 
   const handleUpload = async () => {
-    if (fileList.length === 0) return
+    if (fileList.length === 0) { message.warning('Please select a file first'); return }
+    if (!selectedBranch) { message.warning('Please select a branch first'); return }
+    if (!selectedSem) { message.warning('Please select a semester first'); return }
 
     const formData = new FormData()
-    fileList.forEach(file => {
-      formData.append('files', file.originFileObj || file)
-    })
+    const actualFile = fileList[0].originFileObj || fileList[0]
+    formData.append('file', actualFile)   // backend expects key 'file'
+    formData.append('branch', selectedBranch)
+    formData.append('sem', String(selectedSem))
 
     setUploading(true)
     try {
       const res = await API.post('/api/students/upload', formData)
       if (res.data.success) {
-        message.success(res.data.message)
+        message.success(`Uploaded: ${res.data.inserted} students added, ${res.data.skipped} skipped`)
         setFileList([])
         fetchStudents()
       } else {
@@ -188,18 +212,34 @@ function Students() {
       <Title level={3}>Students</Title>
       <Card style={{ marginBottom: 16 }}>
         <Space direction="vertical" style={{ width: '100%' }}>
-          <div><b>Upload Excel files</b> with columns: usn, name, sem, branch</div>
+          <div><b>Upload Excel file</b> — columns required: <code>usn</code>, <code>name</code></div>
+          <Space wrap>
+            <Select
+              placeholder="Select Branch"
+              style={{ width: 180 }}
+              value={selectedBranch}
+              onChange={setSelectedBranch}
+              options={['AIML','CSBS','CSDS','CSE','ISE','ECE','ME','CV'].map(b => ({ label: b, value: b }))}
+            />
+            <Select
+              placeholder="Select Semester"
+              style={{ width: 160 }}
+              value={selectedSem}
+              onChange={setSelectedSem}
+              options={[1,2,3,4,5,6,7,8].map(s => ({ label: `Sem ${s}`, value: s }))}
+            />
+          </Space>
           <Upload {...uploadProps}>
-            <Button icon={<UploadOutlined />}>Select Excel Files</Button>
+            <Button icon={<UploadOutlined />}>Select Excel File (.xlsx)</Button>
           </Upload>
           <Button
             type="primary"
             onClick={handleUpload}
-            disabled={fileList.length === 0}
+            disabled={fileList.length === 0 || !selectedBranch || !selectedSem}
             loading={uploading}
-            style={{ marginTop: 8 }}
+            style={{ marginTop: 4 }}
           >
-            {uploading ? 'Uploading...' : 'Upload Selected Files'}
+            {uploading ? 'Uploading...' : 'Upload'}
           </Button>
         </Space>
       </Card>
@@ -464,6 +504,16 @@ function Exams() {
   const [submitting, setSubmitting] = useState(false)
   const [form] = Form.useForm()
 
+  // Branch list and custom branch input
+  const [branches, setBranches] = useState(['AIML', 'CSBS', 'CSDS', 'CSE', 'ISE', 'ECE', 'ME', 'CV'])
+  const [customBranch, setCustomBranch] = useState('')
+  const inputRef = useRef(null)
+
+  // Filters
+  const [filterBranch, setFilterBranch] = useState('All')
+  const [filterSession, setFilterSession] = useState('All')
+  const [filterDate, setFilterDate] = useState(null)
+
   const fetchExams = async () => {
     setLoading(true)
     try {
@@ -478,6 +528,16 @@ function Exams() {
 
   useEffect(() => { fetchExams() }, [])
 
+  const handleAddBranch = (e) => {
+    e.preventDefault()
+    if (customBranch && !branches.includes(customBranch)) {
+      setBranches([...branches, customBranch])
+      form.setFieldsValue({ branch: customBranch })
+      setCustomBranch('')
+      setTimeout(() => inputRef.current?.focus(), 0)
+    }
+  }
+
   const handleUpload = async ({ file }) => {
     const formData = new FormData()
     formData.append('file', file)
@@ -490,8 +550,8 @@ function Exams() {
       } else {
         message.error(res.data.error)
       }
-    } catch {
-      message.error('Upload failed')
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Upload failed')
     } finally {
       setUploading(false)
     }
@@ -533,19 +593,59 @@ function Exams() {
     { title: 'ID', dataIndex: 'id', key: 'id', width: 60 },
     { title: 'Subject', dataIndex: 'subject', key: 'subject' },
     {
-      title: 'Date', dataIndex: 'date', key: 'date',
-      render: d => <Tag color="blue">{d}</Tag>
+      title: 'Session', dataIndex: 'session', key: 'session', width: 80,
+      render: s => {
+        const sess = s || 'MN'
+        return <Tag color={sess === 'MN' ? 'cyan' : 'orange'}>{sess}</Tag>
+      }
     },
     {
-      title: 'Sem', dataIndex: 'sem', key: 'sem',
-      render: s => <Tag color="green">Sem {s}</Tag>
+      title: 'Sem', dataIndex: 'sem', key: 'sem', width: 130,
+      render: (sem, record) => (
+        <Select
+          value={sem || undefined}
+          placeholder="Set Sem"
+          style={{ width: 110 }}
+          onChange={async (val) => {
+            try {
+              await API.put(`/api/exams/${record.id}`, { sem: val })
+              message.success('Semester updated')
+              fetchExams()
+            } catch {
+              message.error('Failed to update semester')
+            }
+          }}
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8].map(s => (
+            <Select.Option key={s} value={s}>Sem {s}</Select.Option>
+          ))}
+        </Select>
+      )
     },
     {
-      title: 'Branch', dataIndex: 'branch', key: 'branch',
-      render: b => <Tag color="orange">{b}</Tag>
+      title: 'Branch', dataIndex: 'branch', key: 'branch', width: 160,
+      render: (branch, record) => (
+        <Select
+          value={branch}
+          style={{ width: 120 }}
+          onChange={async (val) => {
+            try {
+              await API.put(`/api/exams/${record.id}`, { branch: val })
+              message.success('Branch updated')
+              fetchExams()
+            } catch {
+              message.error('Failed to update branch')
+            }
+          }}
+        >
+          {branches.map(b => (
+            <Select.Option key={b} value={b}>{b}</Select.Option>
+          ))}
+        </Select>
+      )
     },
     {
-      title: 'Action', key: 'action',
+      title: 'Action', key: 'action', width: 80,
       render: (_, record) => (
         <Popconfirm
           title="Delete this exam?"
@@ -558,13 +658,41 @@ function Exams() {
     }
   ]
 
+  // Filtering
+  const filteredExams = exams.filter(e => {
+    const branchMatch = filterBranch === 'All' || e.branch === filterBranch
+    const sessionMatch = filterSession === 'All' || (e.session || 'MN') === filterSession
+    const dateMatch = !filterDate || e.date === filterDate.format('YYYY-MM-DD')
+    return branchMatch && sessionMatch && dateMatch
+  })
+
+  // Grouping
+  const groupedExams = {}
+  filteredExams.forEach(e => {
+    if (!groupedExams[e.date]) groupedExams[e.date] = []
+    groupedExams[e.date].push(e)
+  })
+  const sortedDates = Object.keys(groupedExams).sort()
+
   return (
     <div>
       <Title level={3}>Exams / Timetable</Title>
 
       <Card title="Upload Timetable Excel" style={{ marginBottom: 16 }}>
-        <Space direction="vertical">
-          <div><b>Excel columns required:</b> subject, date, sem, branch</div>
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Alert
+            message="Timetable Excel Format:"
+            description={
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                <li><b>Column A:</b> Date & Day (e.g. 08-06-2026 Monday)</li>
+                <li><b>Column B:</b> 9:00-11:00 AM subjects (e.g. DBMS(AIML,CSDS))</li>
+                <li><b>Column C:</b> 2:30-4:00 PM subjects (e.g. OS(AIML,CSBS))</li>
+                <li>Each subject with branches in brackets, comma separated</li>
+              </ul>
+            }
+            type="info"
+            showIcon
+          />
           <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
             <Button icon={<UploadOutlined />} loading={uploading} type="primary">
               {uploading ? 'Uploading...' : 'Upload Timetable Excel'}
@@ -576,33 +704,57 @@ function Exams() {
       <Card title="Add Exam Manually" style={{ marginBottom: 16 }}>
         <Form form={form} onFinish={handleAdd} layout="vertical">
           <Row gutter={16}>
-            <Col span={6}>
-              <Form.Item name="subject" label="Subject"
-                rules={[{ required: true, message: 'Enter subject' }]}>
+            <Col span={4}>
+              <Form.Item name="subject" label="Subject" rules={[{ required: true, message: 'Enter subject' }]}>
                 <Input placeholder="e.g. DBMS" />
               </Form.Item>
             </Col>
-            <Col span={6}>
-              <Form.Item name="date" label="Exam Date"
-                rules={[{ required: true, message: 'Select date' }]}>
+            <Col span={4}>
+              <Form.Item name="date" label="Exam Date" rules={[{ required: true, message: 'Select date' }]}>
                 <DatePicker style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={4}>
-              <Form.Item name="sem" label="Semester"
-                rules={[{ required: true, message: 'Enter sem' }]}>
-                <InputNumber min={1} max={8} style={{ width: '100%' }} />
+              <Form.Item name="session" label="Session" rules={[{ required: true, message: 'Select session' }]}>
+                <Select placeholder="Session">
+                  <Select.Option value="MN">MN (Morning)</Select.Option>
+                  <Select.Option value="AN">AN (Afternoon)</Select.Option>
+                </Select>
               </Form.Item>
             </Col>
-            <Col span={4}>
-              <Form.Item name="branch" label="Branch"
-                rules={[{ required: true, message: 'Enter branch' }]}>
-                <Input placeholder="e.g. CSE" />
+            <Col span={3}>
+              <Form.Item name="sem" label="Semester" rules={[{ required: true, message: 'Select sem' }]}>
+                <Select placeholder="Sem">
+                  {[1,2,3,4,5,6,7,8].map(s => <Select.Option key={s} value={s}>Sem {s}</Select.Option>)}
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col span={5}>
+              <Form.Item name="branch" label="Branch" rules={[{ required: true, message: 'Select branch' }]}>
+                <Select
+                  placeholder="Select Branch"
+                  dropdownRender={(menu) => (
+                    <>
+                      {menu}
+                      <Divider style={{ margin: '8px 0' }} />
+                      <Space style={{ padding: '0 8px 4px' }}>
+                        <Input
+                          placeholder="Add Branch"
+                          ref={inputRef}
+                          value={customBranch}
+                          onChange={(e) => setCustomBranch(e.target.value)}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        />
+                        <Button type="text" icon={<PlusOutlined />} onClick={handleAddBranch}>Add</Button>
+                      </Space>
+                    </>
+                  )}
+                  options={branches.map(b => ({ label: b, value: b }))}
+                />
               </Form.Item>
             </Col>
             <Col span={4} style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 24 }}>
-              <Button type="primary" htmlType="submit"
-                icon={<PlusOutlined />} loading={submitting} style={{ width: '100%' }}>
+              <Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={submitting} style={{ width: '100%' }}>
                 Add Exam
               </Button>
             </Col>
@@ -610,14 +762,57 @@ function Exams() {
         </Form>
       </Card>
 
-      <Card title={`Total Exams: ${exams.length}`}>
-        <Table
-          columns={columns}
-          dataSource={exams}
-          rowKey="id"
-          loading={loading}
-          pagination={{ pageSize: 10 }}
-        />
+      <Card title={`Total Exams: ${filteredExams.length} of ${exams.length}`}>
+        <Space style={{ marginBottom: 16 }} wrap>
+          <Select
+            value={filterBranch}
+            onChange={setFilterBranch}
+            style={{ width: 150 }}
+            options={[{ label: 'All Branches', value: 'All' }, ...branches.map(b => ({ label: b, value: b }))]}
+          />
+          <Select
+            value={filterSession}
+            onChange={setFilterSession}
+            style={{ width: 120 }}
+            options={[
+              { label: 'All Sessions', value: 'All' },
+              { label: 'MN (Morning)', value: 'MN' },
+              { label: 'AN (Afternoon)', value: 'AN' }
+            ]}
+          />
+          <DatePicker 
+            placeholder="Filter by Date" 
+            value={filterDate} 
+            onChange={setFilterDate} 
+            style={{ width: 150 }} 
+            allowClear
+          />
+          <Button onClick={() => { setFilterBranch('All'); setFilterSession('All'); setFilterDate(null); }}>
+            Clear Filters
+          </Button>
+        </Space>
+        
+        {sortedDates.length === 0 ? (
+          <Empty description="No exams found matching filters" />
+        ) : (
+          sortedDates.map(date => {
+            const dayExams = groupedExams[date].sort((a,b) => (a.session || 'MN').localeCompare(b.session || 'MN')).reverse()
+            return (
+              <div key={date} style={{ marginBottom: 24 }}>
+                <Title level={5} style={{ background: '#fafafa', padding: '12px 16px', margin: 0, borderTop: '1px solid #f0f0f0', borderLeft: '4px solid #1890ff' }}>
+                  {date}
+                </Title>
+                <Table
+                  columns={columns}
+                  dataSource={dayExams}
+                  rowKey="id"
+                  pagination={false}
+                  size="small"
+                />
+              </div>
+            )
+          })
+        )}
       </Card>
     </div>
   )
@@ -631,8 +826,10 @@ function Allocation() {
 
   const [exams, setExams] = useState([])
   const [classrooms, setClassrooms] = useState([])
-  const [selectedExam, setSelectedExam] = useState(null)
+  const [selectedSession, setSelectedSession] = useState(null)
+  const [mixSems, setMixSems] = useState(true)
   const [allocations, setAllocations] = useState([])
+  const [roomSeats, setRoomSeats] = useState([])
   const [loading, setLoading] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [searchUsn, setSearchUsn] = useState('')
@@ -640,40 +837,55 @@ function Allocation() {
   const [isErrorModalVisible, setIsErrorModalVisible] = useState(false)
   const [errorModalContent, setErrorModalContent] = useState({ students: 0, available: 0 })
 
+  const fetchExams = async () => {
+    try {
+      const res = await API.get('/api/exams')
+      setExams(res.data.data || [])
+    } catch {
+      message.error('Failed to fetch exams')
+    }
+  }
+
   useEffect(() => {
-    API.get('/api/exams').then(res => setExams(res.data.data || []))
+    fetchExams()
     API.get('/api/classrooms').then(res => setClassrooms(res.data.data || []))
   }, [])
 
-  const fetchAllocations = async (exam_id) => {
+  const fetchAllocations = async (sessionKey) => {
+    if (!sessionKey) return
+    const [date, session] = sessionKey.split('_')
     setLoading(true)
     try {
-      const res = await API.get(`/api/allocation/${exam_id}`)
+      const res = await API.get('/api/allocation/session', { params: { date, session } })
       if (res.data.success) {
         setAllocations(res.data.data || [])
+        setRoomSeats(res.data.seats || [])
       } else {
         setAllocations([])
+        setRoomSeats([])
       }
     } catch {
       setAllocations([])
+      setRoomSeats([])
     } finally {
       setLoading(false)
     }
   }
 
-  const handleExamChange = (val) => {
-    setSelectedExam(val)
+  const handleSessionChange = (val) => {
+    setSelectedSession(val)
     fetchAllocations(val)
   }
 
   const handleGenerate = async () => {
-    if (!selectedExam) return message.warning('Select an exam first')
+    if (!selectedSession) return message.warning('Select a session first')
+    const [date, session] = selectedSession.split('_')
     setGenerating(true)
     try {
-      const res = await API.post('/api/allocation/generate', { exam_id: selectedExam })
+      const res = await API.post('/api/allocation/generate', { date, session, mix_sems: mixSems })
       if (res.data.success) {
         message.success(res.data.message)
-        fetchAllocations(selectedExam)
+        fetchAllocations(selectedSession)
       } else {
         handleGenerationError(res.data.error)
       }
@@ -697,12 +909,41 @@ function Allocation() {
     }
   }
 
-  const handleDelete = async () => {
+  const handleDragStart = (e, allocationId) => {
+    e.dataTransfer.setData('text/plain', String(allocationId))
+  }
+
+  const handleDrop = async (e, targetSeatId) => {
+    e.preventDefault()
+    const allocationIdStr = e.dataTransfer.getData('text/plain')
+    if (!allocationIdStr) return
+    const allocationId = parseInt(allocationIdStr)
+
     try {
-      const res = await API.delete(`/api/allocation/${selectedExam}`)
+      const res = await API.put('/api/allocation/move', {
+        allocation_id: allocationId,
+        target_seat_id: targetSeatId
+      })
+      if (res.data.success) {
+        message.success('Seat swapped successfully')
+        fetchAllocations(selectedSession)
+      } else {
+        message.error(res.data.error)
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to move seat')
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!selectedSession) return
+    const [date, session] = selectedSession.split('_')
+    try {
+      const res = await API.delete('/api/allocation/session', { params: { date, session } })
       if (res.data.success) {
         message.success(res.data.message)
         setAllocations([])
+        setRoomSeats([])
       }
     } catch {
       message.error('Delete failed')
@@ -710,22 +951,55 @@ function Allocation() {
   }
 
   const handleDownloadPdf = async () => {
-    if (!selectedExam) return
+    if (!selectedSession) return
+    const [date, session] = selectedSession.split('_')
     try {
       message.loading('Generating PDF...', 1.5)
-      const res = await API.get(`/api/reports/${selectedExam}/pdf`, { responseType: 'blob' })
+      const res = await API.get('/api/reports/session/pdf', {
+        params: { date, session },
+        responseType: 'blob'
+      })
       const blob = new Blob([res.data], { type: 'application/pdf' })
       const link = document.createElement('a')
       link.href = window.URL.createObjectURL(blob)
-      link.download = `seating_chart_${selectedExam}.pdf`
+      link.download = `seating_chart_${date}_${session}.pdf`
       link.click()
     } catch {
       message.error('Failed to download PDF')
     }
   }
 
-  const selectedExamData = exams.find(e => e.id === selectedExam)
+  // Generate unique sessions lists from exams list
+  const uniqueSessions = []
+  const seenSessions = new Set()
+  exams.forEach(e => {
+    const key = `${e.date}_${e.session || 'MN'}`
+    if (!seenSessions.has(key)) {
+      seenSessions.add(key)
+      uniqueSessions.push({
+        key,
+        date: e.date,
+        session: e.session || 'MN',
+        label: `${e.date} (${e.session || 'MN'})`
+      })
+    }
+  })
+  uniqueSessions.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date)
+    return b.session.localeCompare(a.session)
+  })
 
+  // Exams in currently selected session
+  const selectedSessionExams = selectedSession
+    ? exams.filter(e => {
+        const [date, session] = selectedSession.split('_')
+        return e.date === date && (e.session || 'MN') === session
+      })
+    : []
+
+  const hasExamsWithoutSem = selectedSessionExams.some(e => e.sem === null || e.sem === undefined)
+
+  // Unique branches for branch colors
   const uniqueBranches = Array.from(new Set(allocations.map(a => a.branch).filter(Boolean)))
   const colorsList = ['#1890ff', '#52c41a', '#fa8c16', '#722ed1', '#eb2f96']
   const getBranchColor = (branch) => {
@@ -767,33 +1041,50 @@ function Allocation() {
               )
               const usn = seatAlloc?.usn || ''
               const branch = seatAlloc?.branch || ''
+              const subject = seatAlloc?.subject || ''
               const displayName = usn ? usn.slice(-6) : '—'
               const isHighlighted = searchUsn && usn && usn.toUpperCase().includes(searchUsn)
               const bgColor = usn ? getBranchColor(branch) : '#f5f5f5'
 
+              const seatObj = roomSeats.find(
+                s => s.room_id === roomConfig.room_id &&
+                  s.bench_number === benchNum &&
+                  s.seat_position === seatPos
+              )
+              const seatId = seatObj?.seat_id
+
               return (
                 <div
                   key={seatPos}
+                  draggable={!!usn}
+                  onDragStart={(e) => usn && handleDragStart(e, seatAlloc.allocation_id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => seatId && handleDrop(e, seatId)}
                   style={{
-                    width: 80,
-                    height: 38,
+                    width: 90,
+                    height: 42,
                     border: isHighlighted ? '2px dashed #fadb14' : '1px solid #d9d9d9',
                     borderRadius: 6,
                     backgroundColor: isHighlighted ? '#fffb8f' : bgColor,
                     color: isHighlighted ? '#000000' : (usn ? '#ffffff' : '#bfbfbf'),
-                    fontWeight: usn ? 'bold' : 'normal',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'center',
                     alignItems: 'center',
-                    fontSize: 12,
                     boxShadow: usn ? '0 2px 4px rgba(0,0,0,0.1)' : 'none',
                     transition: 'all 0.3s',
-                    cursor: usn ? 'pointer' : 'default'
+                    cursor: usn ? 'grab' : 'default'
                   }}
                   title={usn ? `${seatAlloc.student_name} (${branch})` : 'Empty Seat'}
                 >
-                  {displayName}
+                  {usn ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{displayName}</span>
+                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2 }}>{subject}</span>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: '12px' }}>—</span>
+                  )}
                 </div>
               )
             })}
@@ -838,20 +1129,31 @@ function Allocation() {
       <Title level={2} style={{ marginBottom: 24 }}>Seating Allocation</Title>
 
       <Card style={{ marginBottom: 24, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
-        <Row gutter={16} align="middle">
-          <Col span={10}>
+        <Row gutter={[16, 16]} align="middle">
+          <Col xs={24} md={10}>
             <Select
-              placeholder="Select an exam to allocate"
+              placeholder="Select an exam session to allocate"
               style={{ width: '100%', height: 40 }}
-              onChange={handleExamChange}
-              value={selectedExam}
+              onChange={handleSessionChange}
+              value={selectedSession}
               size="large"
             >
-              {exams.map(e => (
-                <Select.Option key={e.id} value={e.id}>
-                  {e.subject} — Sem {e.sem} {e.branch} ({e.date})
+              {uniqueSessions.map(s => (
+                <Select.Option key={s.key} value={s.key}>
+                  {s.label}
                 </Select.Option>
               ))}
+            </Select>
+          </Col>
+          <Col xs={24} md={5}>
+            <Select
+              value={mixSems}
+              onChange={setMixSems}
+              style={{ width: '100%', height: 40 }}
+              size="large"
+            >
+              <Select.Option value={true}>Mix Different Semesters</Select.Option>
+              <Select.Option value={false}>Keep Semesters Separate</Select.Option>
             </Select>
           </Col>
           <Col>
@@ -860,7 +1162,7 @@ function Allocation() {
               icon={<ThunderboltOutlined />}
               loading={generating}
               onClick={handleGenerate}
-              disabled={!selectedExam}
+              disabled={!selectedSession || hasExamsWithoutSem}
               size="large"
               style={{ height: 40 }}
             >
@@ -872,7 +1174,7 @@ function Allocation() {
               type="default"
               icon={<FilePdfOutlined />}
               onClick={handleDownloadPdf}
-              disabled={!selectedExam || allocations.length === 0}
+              disabled={!selectedSession || allocations.length === 0}
               size="large"
               style={{ height: 40 }}
             >
@@ -881,15 +1183,15 @@ function Allocation() {
           </Col>
           <Col>
             <Popconfirm
-              title="Clear all allocations for this exam?"
+              title="Clear all allocations for this session?"
               onConfirm={handleDelete}
               okText="Yes" cancelText="No"
-              disabled={!selectedExam || allocations.length === 0}
+              disabled={!selectedSession || allocations.length === 0}
             >
               <Button
                 danger
                 icon={<DeleteOutlined />}
-                disabled={!selectedExam || allocations.length === 0}
+                disabled={!selectedSession || allocations.length === 0}
                 size="large"
                 style={{ height: 40 }}
               >
@@ -900,34 +1202,70 @@ function Allocation() {
         </Row>
       </Card>
 
-      {selectedExamData && (
-        <Row gutter={16} style={{ marginBottom: 24 }}>
-          <Col span={4}>
-            <Card style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
-              <Statistic title="Subject" value={selectedExamData.subject} />
-            </Card>
-          </Col>
-          <Col span={5}>
-            <Card style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
-              <Statistic title="Date" value={selectedExamData.date} />
-            </Card>
-          </Col>
-          <Col span={5}>
-            <Card style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
-              <Statistic title="Semester" value={`Sem ${selectedExamData.sem}`} />
-            </Card>
-          </Col>
-          <Col span={5}>
-            <Card style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
+      {hasExamsWithoutSem && (
+        <Alert
+          message="Semester Configuration Required"
+          description={
+            <div>
+              <p>Some exams scheduled in this session do not have a semester assigned (this happens when importing a timetable).</p>
+              <p>Please set their semesters below before generating seating:</p>
+              <div style={{ marginTop: 12, background: '#fff', padding: 12, borderRadius: 6, border: '1px solid #ffe58f' }}>
+                {selectedSessionExams.filter(e => e.sem === null || e.sem === undefined).map(e => (
+                  <div key={e.id} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontWeight: 'bold', minWidth: 200 }}>{e.subject} ({e.branch}):</span>
+                    <Select
+                      placeholder="Assign Semester"
+                      style={{ width: 150 }}
+                      onChange={async (val) => {
+                        try {
+                          await API.put(`/api/exams/${e.id}`, { sem: val });
+                          message.success(`Assigned Sem ${val} to ${e.subject}`);
+                          fetchExams();
+                        } catch {
+                          message.error('Failed to assign semester');
+                        }
+                      }}
+                    >
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map(s => (
+                        <Select.Option key={s} value={s}>Sem {s}</Select.Option>
+                      ))}
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            </div>
+          }
+          type="warning"
+          showIcon
+          style={{ marginBottom: 24 }}
+        />
+      )}
+
+      {selectedSession && !hasExamsWithoutSem && selectedSessionExams.length > 0 && (
+        <Card style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }} title="Session Details">
+          <Row gutter={[16, 16]}>
+            <Col xs={12} sm={6}>
+              <Statistic title="Session Date" value={selectedSession.split('_')[0]} />
+            </Col>
+            <Col xs={12} sm={6}>
+              <Statistic title="Session Time" value={selectedSession.split('_')[1] === 'MN' ? 'Morning (MN)' : 'Afternoon (AN)'} />
+            </Col>
+            <Col xs={12} sm={6}>
               <Statistic title="Allocated Students" value={allocations.length} />
-            </Card>
-          </Col>
-          <Col span={5}>
-            <Card style={{ boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}>
+            </Col>
+            <Col xs={12} sm={6}>
               <Statistic title="Rooms Used" value={roomsUsed} />
-            </Card>
-          </Col>
-        </Row>
+            </Col>
+          </Row>
+          <div style={{ marginTop: 12 }}>
+            <b>Exams in this session:</b>{' '}
+            {selectedSessionExams.map(e => (
+              <Tag key={e.id} color="purple">
+                {e.subject} (Sem {e.sem} - {e.branch})
+              </Tag>
+            ))}
+          </div>
+        </Card>
       )}
 
       <Spin spinning={loading}>
@@ -967,9 +1305,9 @@ function Allocation() {
             )}
           </Card>
         ) : (
-          selectedExam && (
+          selectedSession && !hasExamsWithoutSem && (
             <div style={{ marginTop: 16 }}>
-              <Empty description="No allocation found for this exam. Click Generate Seating to create one." />
+              <Empty description="No allocation found for this session. Click Generate Seating to create one." />
             </div>
           )
         )}
@@ -1009,7 +1347,7 @@ function Allocation() {
 // =====================================================================
 function Reports() {
   const [exams, setExams] = useState([])
-  const [selectedExam, setSelectedExam] = useState(null)
+  const [selectedSession, setSelectedSession] = useState(null)
   const [downloading, setDownloading] = useState({ pdf: false, excel: false })
 
   useEffect(() => {
@@ -1017,19 +1355,22 @@ function Reports() {
   }, [])
 
   const handleDownload = async (type) => {
-    if (!selectedExam) return message.warning('Select an exam first')
+    if (!selectedSession) return message.warning('Select a session first')
+    const [date, session] = selectedSession.split('_')
     setDownloading(prev => ({ ...prev, [type]: true }))
     try {
       const res = await API.get(
-        `/api/reports/${selectedExam}/${type}`,
-        { responseType: 'blob' }
+        `/api/reports/session/${type}`,
+        {
+          params: { date, session },
+          responseType: 'blob'
+        }
       )
-      const exam = exams.find(e => e.id === selectedExam)
       const ext = type === 'pdf' ? 'pdf' : 'xlsx'
       const url = window.URL.createObjectURL(new Blob([res.data]))
       const link = document.createElement('a')
       link.href = url
-      link.setAttribute('download', `seating_${exam?.subject}_${exam?.date}.${ext}`)
+      link.setAttribute('download', `seating_${date}_${session}.${ext}`)
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -1040,6 +1381,26 @@ function Reports() {
       setDownloading(prev => ({ ...prev, [type]: false }))
     }
   }
+
+  // Generate unique sessions lists from exams list
+  const uniqueSessions = []
+  const seenSessions = new Set()
+  exams.forEach(e => {
+    const key = `${e.date}_${e.session || 'MN'}`
+    if (!seenSessions.has(key)) {
+      seenSessions.add(key)
+      uniqueSessions.push({
+        key,
+        date: e.date,
+        session: e.session || 'MN',
+        label: `${e.date} (${e.session || 'MN'})`
+      })
+    }
+  })
+  uniqueSessions.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date)
+    return b.session.localeCompare(a.session)
+  })
 
   return (
     <div>
@@ -1055,16 +1416,16 @@ function Reports() {
       <Card title="Download Seating Report">
         <Space direction="vertical" size="large" style={{ width: '100%' }}>
           <div>
-            <div style={{ marginBottom: 8 }}><b>Step 1:</b> Select an exam</div>
+            <div style={{ marginBottom: 8 }}><b>Step 1:</b> Select an exam session</div>
             <Select
-              placeholder="Select exam"
+              placeholder="Select exam session"
               style={{ width: 400 }}
-              onChange={setSelectedExam}
-              value={selectedExam}
+              onChange={setSelectedSession}
+              value={selectedSession}
             >
-              {exams.map(e => (
-                <Select.Option key={e.id} value={e.id}>
-                  {e.subject} — Sem {e.sem} {e.branch} ({e.date})
+              {uniqueSessions.map(s => (
+                <Select.Option key={s.key} value={s.key}>
+                  {s.label}
                 </Select.Option>
               ))}
             </Select>
@@ -1081,7 +1442,7 @@ function Reports() {
                   icon={<FilePdfOutlined />}
                   loading={downloading.pdf}
                   onClick={() => handleDownload('pdf')}
-                  disabled={!selectedExam}
+                  disabled={!selectedSession}
                   style={{ background: '#ff4d4f', borderColor: '#ff4d4f' }}
                 >
                   Download PDF
@@ -1094,7 +1455,7 @@ function Reports() {
                   icon={<FileExcelOutlined />}
                   loading={downloading.excel}
                   onClick={() => handleDownload('excel')}
-                  disabled={!selectedExam}
+                  disabled={!selectedSession}
                   style={{ background: '#52c41a', borderColor: '#52c41a' }}
                 >
                   Download Excel

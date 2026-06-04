@@ -76,6 +76,7 @@ class Exam(db.Model):
     date       = db.Column(db.Date, nullable=False)
     sem        = db.Column(db.Integer)
     branch     = db.Column(db.String(50))
+    session    = db.Column(db.String(10))
     teacher_id = db.Column(db.Integer, db.ForeignKey('TEACHER.teacher_id'))
 
     teacher = db.relationship('Teacher')
@@ -87,6 +88,7 @@ class Exam(db.Model):
             'date':       str(self.date),
             'sem':        self.sem,
             'branch':     self.branch,
+            'session':    self.session,
             'teacher_id': self.teacher_id
         }
 

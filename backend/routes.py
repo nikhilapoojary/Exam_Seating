@@ -39,73 +39,70 @@ def get_students():
 @students_bp.route('/api/students/upload', methods=['POST'])
 def upload_students():
     try:
-        # Check for multiple files
-        files = request.files.getlist('files')
+        if 'file' not in request.files:
+            return jsonify({"success": False, "error": "No file provided"}), 400
+            
+        file = request.files['file']
+        if file.filename == '':
+            return jsonify({"success": False, "error": "No file selected"}), 400
+            
+        if not file.filename.endswith('.xlsx'):
+            return jsonify({"success": False, "error": "Only .xlsx files are allowed"}), 400
+
+        branch = request.form.get('branch')
+        sem = request.form.get('sem')
+
+        if not branch or not sem:
+            return jsonify({"success": False, "error": "Branch and semester are required"}), 400
+            
+        try:
+            sem = int(sem)
+        except ValueError:
+            return jsonify({"success": False, "error": "Semester must be a number"}), 400
+
+        df = pd.read_excel(file)
         
-        # Fallback to single 'file' key if present
-        if not files and 'file' in request.files:
-            files = [request.files['file']]
-            
-        if not files or len(files) == 0 or all(f.filename == '' for f in files):
-            return jsonify({"success": False, "error": "No file uploaded"}), 400
+        required_cols = ['usn', 'name']
+        if not all(col in df.columns.astype(str).str.lower().str.strip() for col in required_cols):
+            return jsonify({
+                "success": False, 
+                "error": "Excel file must contain 'usn' and 'name' columns"
+            }), 400
 
-        total_inserted = 0
-        total_skipped  = 0
+        df.columns = df.columns.astype(str).str.lower().str.strip()
+
+        inserted_count = 0
+        skipped_count = 0
         
-        for file in files:
-            if not file.filename.endswith('.xlsx'):
-                return jsonify({"success": False, "error": f"Only .xlsx files allowed. Invalid file: {file.filename}"}), 400
+        existing_usns = {s.usn for s in Student.query.all()}
 
-            df = pd.read_excel(file)
+        for _, row in df.iterrows():
+            usn = str(row['usn']).strip()
+            name = str(row['name']).strip()
             
-            # Convert column names to string, lowercase, and strip whitespace
-            df.columns = df.columns.astype(str).str.lower().str.strip()
-
-            required_cols = ['usn', 'name', 'sem', 'branch']
-            missing = [c for c in required_cols if c not in df.columns]
-            
-            if missing:
-                # If headers are missing, the user likely uploaded a headerless Excel file.
-                # Re-read the file without headers so we don't lose the first row of data.
-                file.seek(0)
-                df = pd.read_excel(file, header=None)
-                if len(df.columns) >= 4:
-                    df = df.iloc[:, :4] # Assume first 4 columns are usn, name, sem, branch
-                    df.columns = required_cols
-                else:
-                    return jsonify({
-                        "success": False,
-                        "error":   f"File {file.filename} must have at least 4 columns (USN, Name, Sem, Branch)."
-                    }), 400
-
-            for _, row in df.iterrows():
-                # Safely parse semester. If it's a string like 'Semester' (a misspelled header), skip it.
-                try:
-                    sem_val = int(row['sem'])
-                except (ValueError, TypeError):
-                    total_skipped += 1
-                    continue
-
-                existing = Student.query.get(str(row['usn']).strip())
-                if existing:
-                    total_skipped += 1
-                    continue
+            if pd.isna(usn) or not usn or str(usn) == 'nan':
+                continue
                 
-                student = Student(
-                    usn    = str(row['usn']).strip(),
-                    name   = str(row['name']).strip(),
-                    sem    = sem_val,
-                    branch = str(row['branch']).strip()
-                )
-                db.session.add(student)
-                total_inserted += 1
+            if usn in existing_usns:
+                skipped_count += 1
+                continue
+                
+            new_student = Student(
+                usn=usn,
+                name=name,
+                sem=sem,
+                branch=branch
+            )
+            db.session.add(new_student)
+            existing_usns.add(usn)
+            inserted_count += 1
 
         db.session.commit()
+        
         return jsonify({
-            "success":  True,
-            "message":  f"{total_inserted} students inserted, {total_skipped} skipped across {len(files)} file(s)",
-            "inserted": total_inserted,
-            "skipped":  total_skipped
+            "success": True,
+            "inserted": inserted_count,
+            "skipped": skipped_count
         })
 
     except Exception as e:
@@ -240,6 +237,7 @@ def add_exam():
             date       = datetime.strptime(data['date'], '%Y-%m-%d').date(),
             sem        = int(data['sem']),
             branch     = data['branch'],
+            session    = data.get('session', 'MN'),
             teacher_id = data.get('teacher_id', None)
         )
         db.session.add(exam)
@@ -255,6 +253,82 @@ def add_exam():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@exams_bp.route('/api/exams/<int:exam_id>', methods=['PUT'])
+def update_exam(exam_id):
+    try:
+        exam = Exam.query.get(exam_id)
+        if not exam:
+            return jsonify({"success": False, "error": "Exam not found"}), 404
+        
+        data = request.get_json()
+        if 'sem' in data:
+            # Set to integer or None
+            exam.sem = int(data['sem']) if data['sem'] is not None else None
+        if 'subject' in data:
+            exam.subject = data['subject']
+        if 'date' in data:
+            exam.date = datetime.strptime(data['date'], '%Y-%m-%d').date()
+        if 'session' in data:
+            exam.session = data['session']
+        if 'branch' in data:
+            exam.branch = data['branch']
+            
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "message": "Exam updated successfully",
+            "exam": exam.to_dict()
+        })
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+
+def parse_subjects_cell(cell_value):
+    results = []
+    if not cell_value or str(cell_value).strip() == '' or str(cell_value) == 'nan':
+        return results
+    
+    # Split by comma that is outside brackets
+    parts = []
+    current = ''
+    depth = 0
+    for char in str(cell_value):
+        if char == '(':
+            depth += 1
+            current += char
+        elif char == ')':
+            depth -= 1
+            current += char
+        elif char == ',' and depth == 0:
+            parts.append(current.strip())
+            current = ''
+        else:
+            current += char
+    if current.strip():
+        parts.append(current.strip())
+    
+    # Parse each part
+    for part in parts:
+        part = part.strip()
+        if '(' in part and ')' in part:
+            subject_name = part[:part.index('(')].strip()
+            branches_str = part[part.index('(')+1:part.index(')')].strip()
+            branches = [b.strip() for b in branches_str.split(',')]
+        else:
+            subject_name = part.strip()
+            branches = ['ALL']
+        
+        if subject_name:
+            results.append({
+                'subject': subject_name,
+                'branches': branches
+            })
+    
+    return results
+
+
 @exams_bp.route('/api/exams/upload', methods=['POST'])
 def upload_timetable():
     try:
@@ -265,32 +339,67 @@ def upload_timetable():
         if not file.filename.endswith('.xlsx'):
             return jsonify({"success": False, "error": "Only .xlsx files allowed"}), 400
 
-        df = pd.read_excel(file)
-        df.columns = df.columns.str.lower().str.strip()
-
-        required_cols = ['subject', 'date', 'sem', 'branch']
-        missing = [c for c in required_cols if c not in df.columns]
-        if missing:
-            return jsonify({
-                "success": False,
-                "error":   f"Missing columns: {missing}"
-            }), 400
-
+        # Read Excel with pandas, no header assumption
+        df = pd.read_excel(file, header=None)
+        
         inserted = 0
-        for _, row in df.iterrows():
-            exam = Exam(
-                subject = str(row['subject']).strip(),
-                date    = pd.to_datetime(row['date']).date(),
-                sem     = int(row['sem']),
-                branch  = str(row['branch']).strip()
-            )
-            db.session.add(exam)
-            inserted += 1
+        
+        # Row 1 is the header row, skip it (from row 2 onwards)
+        for index, row in df.iloc[1:].iterrows():
+            date_val = None
+            
+            if isinstance(row[0], (datetime, pd.Timestamp)):
+                date_val = row[0].date() if hasattr(row[0], 'date') else row[0]
+            else:
+                date_str = str(row[0]).strip()
+                if pd.isna(date_str) or date_str == '' or date_str == 'nan':
+                    continue
+                # Try parsing different formats
+                for fmt in ('%d-%m-%Y', '%Y-%m-%d', '%Y/%m/%d', '%d/%m/%Y'):
+                    try:
+                        clean_str = date_str[:10].strip()
+                        date_val = datetime.strptime(clean_str, fmt).date()
+                        break
+                    except ValueError:
+                        pass
+                if date_val is None:
+                    continue # Skip if date cannot be parsed
+
+            fn_cell = row[1] if len(row) > 1 else None
+            an_cell = row[2] if len(row) > 2 else None
+            
+            # Process MN session
+            fn_subjects = parse_subjects_cell(fn_cell)
+            for item in fn_subjects:
+                for branch in item['branches']:
+                    exam = Exam(
+                        subject=item['subject'],
+                        date=date_val,
+                        sem=None,
+                        branch=branch,
+                        session='MN'
+                    )
+                    db.session.add(exam)
+                    inserted += 1
+                    
+            # Process AN session
+            an_subjects = parse_subjects_cell(an_cell)
+            for item in an_subjects:
+                for branch in item['branches']:
+                    exam = Exam(
+                        subject=item['subject'],
+                        date=date_val,
+                        sem=None,
+                        branch=branch,
+                        session='AN'
+                    )
+                    db.session.add(exam)
+                    inserted += 1
 
         db.session.commit()
         return jsonify({
             "success":  True,
-            "message":  f"{inserted} exams inserted",
+            "message":  f"Timetable uploaded successfully! {inserted} exam entries created.",
             "inserted": inserted
         })
 
@@ -316,64 +425,124 @@ def delete_exam(exam_id):
 # =====================================================================
 # ALLOCATION ROUTES
 # =====================================================================
+def interleave_students_by_subject(subject_to_students):
+    # Sort groups by count of students descending
+    groups = []
+    for sub, st_list in subject_to_students.items():
+        if st_list:
+            st_list_sorted = sorted(st_list, key=lambda s: s.usn)
+            groups.append([sub, st_list_sorted])
+            
+    interleaved = []
+    prev_sub = None
+    
+    while True:
+        # Sort groups by remaining count of students descending
+        groups.sort(key=lambda g: len(g[1]), reverse=True)
+        
+        # Find the first group that has students and whose subject is not prev_sub
+        selected_group = None
+        for g in groups:
+            if len(g[1]) > 0 and g[0] != prev_sub:
+                selected_group = g
+                break
+                
+        if not selected_group:
+            # Check if there are any students left at all
+            leftover_exists = any(len(g[1]) > 0 for g in groups)
+            if not leftover_exists:
+                break
+            else:
+                # We have students left, but they all have the same subject as prev_sub!
+                # Place them even with conflict
+                for g in groups:
+                    if len(g[1]) > 0:
+                        interleaved.append(g[1].pop(0))
+                        break
+                continue
+                
+        # Pop student
+        student = selected_group[1].pop(0)
+        interleaved.append(student)
+        prev_sub = selected_group[0]
+        
+    return interleaved
+
+
 @allocation_bp.route('/api/allocation/generate', methods=['POST'])
 def generate_allocation():
     try:
-        data    = request.get_json()
-        exam_id = data.get('exam_id')
+        data = request.get_json()
+        date_str = data.get('date')
+        session = data.get('session')
+        mix_sems = data.get('mix_sems', True)
 
-        if not exam_id:
-            return jsonify({"success": False, "error": "exam_id is required"}), 400
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
 
-        exam = Exam.query.get(exam_id)
-        if not exam:
-            return jsonify({"success": False, "error": "Exam not found"}), 404
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
 
-        existing = SeatingAllocation.query.filter_by(exam_id=exam_id).first()
-        if existing:
+        exams = Exam.query.filter_by(date=date_val, session=session).all()
+        if not exams:
+            return jsonify({"success": False, "error": "No exams scheduled for this date and session."}), 404
+
+        # Check if any exam has sem = None
+        exams_missing_sem = [e.subject for e in exams if e.sem is None]
+        if exams_missing_sem:
             return jsonify({
                 "success": False,
-                "error":   "Allocation already exists. Delete it first to regenerate."
+                "error": f"Some exams in this session do not have a semester assigned: {', '.join(set(exams_missing_sem))}. Please set the semester on the Exams page first."
             }), 400
 
-        # Fetch all students for exam sem (all branches together)
-        students_raw = Student.query.filter_by(sem=exam.sem).all()
+        # Match students to exams in this session
+        exam_to_students = defaultdict(list)
+        matched_student_usns = set()
 
-        if not students_raw:
-            return jsonify({
-                "success": False,
-                "error":   f"No students found for sem={exam.sem}"
-            }), 404
+        # 1. Exact match by branch
+        for exam in exams:
+            st_list = Student.query.filter_by(sem=exam.sem, branch=exam.branch).all()
+            for s in st_list:
+                exam_to_students[exam.id].append(s)
+                matched_student_usns.add(s.usn)
 
-        # Group students by branch
-        branch_groups = defaultdict(list)
-        for s in students_raw:
-            branch_groups[s.branch].append(s)
+        # 2. Dynamic fallback matching for unmatched branches
+        # Identify semesters in this session
+        all_sems = set(e.sem for e in exams if e.sem is not None)
+        unmatched_students = Student.query.filter(
+            Student.sem.in_(all_sems),
+            ~Student.usn.in_(matched_student_usns)
+        ).all()
 
-        # Sort each branch group by USN ascending
-        for branch in branch_groups:
-            branch_groups[branch].sort(key=lambda s: s.usn)
+        # Identify exams that have 0 students matched
+        unmatched_exams = [e for e in exams if len(exam_to_students[e.id]) == 0]
 
-        # Interleave branches per bench seat by seat (round-robin style)
-        sorted_branches = sorted(branch_groups.keys())
-        interleaved_students = []
-        branch_lists = {b: list(branch_groups[b]) for b in sorted_branches}
+        if unmatched_students and unmatched_exams:
+            # Group unmatched students by branch
+            unmatched_by_branch = defaultdict(list)
+            for s in unmatched_students:
+                unmatched_by_branch[s.branch].append(s)
 
-        while any(branch_lists.values()):
-            for branch in sorted_branches:
-                if branch_lists[branch]:
-                    interleaved_students.append(branch_lists[branch].pop(0))
+            # Map unmatched branch student groups to the unmatched exams
+            for branch, st_list in unmatched_by_branch.items():
+                sem_val = st_list[0].sem
+                # Find an unmatched exam with the same semester, or fallback
+                target_exam = next((e for e in unmatched_exams if e.sem == sem_val), unmatched_exams[0])
+                for s in st_list:
+                    exam_to_students[target_exam.id].append(s)
 
-        # Get seats already used on same date
-        used_seat_ids = db.session.query(SeatingAllocation.seat_id)\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
-            .filter(Exam.date == exam.date)\
-            .all()
-        used_seat_ids = {s[0] for s in used_seat_ids}
+        # Count total students allocated
+        total_needed = sum(len(st_list) for st_list in exam_to_students.values())
+        if total_needed == 0:
+            return jsonify({"success": False, "error": "No students found for these exams."}), 404
 
-        # Fetch available seats across all classrooms column-wise
+        # Delete any existing seating allocations for this session's exams
+        exam_ids = [e.id for e in exams]
+        SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
+        db.session.commit()
+
+        # Fetch available benches across all classrooms in row-wise order
         classrooms = Classroom.query.order_by(Classroom.room_number).all()
-        available_seats = []
+        available_benches = [] # list of lists of Seat objects (each list is one bench)
 
         for room in classrooms:
             seats = Seat.query.filter_by(room_id=room.room_id).all()
@@ -383,53 +552,222 @@ def generate_allocation():
             M = room.middle_benches or 0
             R = room.right_benches or 0
             spb = room.seats_per_bench or 2
+            max_benches = max(L, M, R)
 
+            # Column-wise traversal: Left column first, then Middle column, then Right column
             # Left column
             for b in range(1, L + 1):
+                bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat and seat.seat_id not in used_seat_ids:
-                        available_seats.append(seat)
+                    if seat:
+                        bench_seats.append(seat)
+                if bench_seats:
+                    available_benches.append(bench_seats)
 
             # Middle column
             for b in range(L + 1, L + M + 1):
+                bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat and seat.seat_id not in used_seat_ids:
-                        available_seats.append(seat)
+                    if seat:
+                        bench_seats.append(seat)
+                if bench_seats:
+                    available_benches.append(bench_seats)
 
             # Right column
             for b in range(L + M + 1, L + M + R + 1):
+                bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat and seat.seat_id not in used_seat_ids:
-                        available_seats.append(seat)
+                    if seat:
+                        bench_seats.append(seat)
+                if bench_seats:
+                    available_benches.append(bench_seats)
 
-        # Check if enough seats
-        if len(interleaved_students) > len(available_seats):
+        # Check total capacity
+        total_available = sum(len(b) for b in available_benches)
+        if total_needed > total_available:
             return jsonify({
                 "success": False,
-                "error": f"Not enough seats! Students: {len(interleaved_students)}, Available: {len(available_seats)}"
+                "error": f"Not enough seats! Students: {total_needed}, Available: {total_available}"
             }), 400
 
-        # Save allocations
-        allocations = []
-        for i, student in enumerate(interleaved_students):
-            seat = available_seats[i]
-            allocation = SeatingAllocation(
-                usn     = student.usn,
-                seat_id = seat.seat_id,
-                exam_id = exam_id
-            )
-            allocations.append(allocation)
+        allocations_to_save = []
+        bench_idx = 0
+        seat_idx = 0
 
-        db.session.bulk_save_objects(allocations)
+        # We keep track of how many same-subject adjacencies we have on benches
+        bench_subjects = defaultdict(list)
+
+        if mix_sems:
+            # Group students by subject/exam
+            groups = []
+            for exam in exams:
+                st_list = exam_to_students[exam.id]
+                if st_list:
+                    # Sort students by USN to keep them in order
+                    st_sorted = sorted(st_list, key=lambda s: s.usn)
+                    groups.append((exam.id, exam.subject, st_sorted))
+            
+            # Sort groups by student count descending
+            groups.sort(key=lambda g: len(g[2]), reverse=True)
+
+            # Group benches by seat position
+            max_pos = 0
+            for bench in available_benches:
+                for seat in bench:
+                    if seat.seat_position > max_pos:
+                        max_pos = seat.seat_position
+
+            seat_positions = defaultdict(list)
+            for p in range(1, max_pos + 1):
+                for bench in available_benches:
+                    for seat in bench:
+                        if seat.seat_position == p:
+                            seat_positions[p].append(seat)
+
+            # Perform allocation
+            allocations_map = {} # seat_id -> (student, exam_id, subject)
+
+            # First, allocate each group to its primary seat position
+            for i in range(len(groups)):
+                exam_id, subject, st_list = groups[i]
+                primary_pos = (i % max_pos) + 1
+                seats = seat_positions[primary_pos]
+                for seat in seats:
+                    if not st_list:
+                        break
+                    if seat.seat_id not in allocations_map:
+                        student = st_list.pop(0)
+                        allocations_map[seat.seat_id] = (student, exam_id, subject)
+
+            # Overflow allocation: place remaining students into any remaining empty seats
+            for i in range(len(groups)):
+                exam_id, subject, st_list = groups[i]
+                if not st_list:
+                    continue
+                for p in range(1, max_pos + 1):
+                    for seat in seat_positions[p]:
+                        if not st_list:
+                            break
+                        if seat.seat_id not in allocations_map:
+                            student = st_list.pop(0)
+                            allocations_map[seat.seat_id] = (student, exam_id, subject)
+
+            # Convert allocations_map to database objects
+            for seat_id, (student, exam_id, subject) in allocations_map.items():
+                allocations_to_save.append(SeatingAllocation(
+                    usn=student.usn,
+                    seat_id=seat_id,
+                    exam_id=exam_id
+                ))
+                # For conflict calculations
+                seat_obj = next(s for b in available_benches for s in b if s.seat_id == seat_id)
+                bench_subjects[(seat_obj.room_id, seat_obj.bench_number)].append(subject)
+        else:
+            # Group exams by semester
+            sem_to_exams = defaultdict(list)
+            for exam in exams:
+                sem_to_exams[exam.sem].append(exam)
+
+            sorted_sems = sorted(sem_to_exams.keys())
+            bench_idx = 0
+
+            for sem in sorted_sems:
+                # Group semester's students by branch/subject
+                sem_groups = []
+                sem_students_count = 0
+                for exam in sem_to_exams[sem]:
+                    st_list = exam_to_students[exam.id]
+                    if st_list:
+                        st_sorted = sorted(st_list, key=lambda s: s.usn)
+                        sem_groups.append((exam.id, exam.subject, st_sorted))
+                        sem_students_count += len(st_sorted)
+
+                if sem_students_count == 0:
+                    continue
+
+                # Sort sem_groups by student count descending
+                sem_groups.sort(key=lambda g: len(g[2]), reverse=True)
+
+                # Group benches assigned to this semester
+                sem_benches = []
+                seats_count = 0
+                while bench_idx < len(available_benches) and seats_count < sem_students_count:
+                    bench = available_benches[bench_idx]
+                    sem_benches.append(bench)
+                    seats_count += len(bench)
+                    bench_idx += 1
+
+                # Group benches by seat position
+                max_pos = 0
+                for bench in sem_benches:
+                    for seat in bench:
+                        if seat.seat_position > max_pos:
+                            max_pos = seat.seat_position
+
+                seat_positions = defaultdict(list)
+                for p in range(1, max_pos + 1):
+                    for bench in sem_benches:
+                        for seat in bench:
+                            if seat.seat_position == p:
+                                seat_positions[p].append(seat)
+
+                # Perform allocation for this semester
+                allocations_map = {}
+
+                # First, allocate each group to its primary seat position
+                for i in range(len(sem_groups)):
+                    exam_id, subject, st_list = sem_groups[i]
+                    primary_pos = (i % max_pos) + 1
+                    seats = seat_positions[primary_pos]
+                    for seat in seats:
+                        if not st_list:
+                            break
+                        if seat.seat_id not in allocations_map:
+                            student = st_list.pop(0)
+                            allocations_map[seat.seat_id] = (student, exam_id, subject)
+
+                # Overflow allocation
+                for i in range(len(sem_groups)):
+                    exam_id, subject, st_list = sem_groups[i]
+                    if not st_list:
+                        continue
+                    for p in range(1, max_pos + 1):
+                        for seat in seat_positions[p]:
+                            if not st_list:
+                                break
+                            if seat.seat_id not in allocations_map:
+                                student = st_list.pop(0)
+                                allocations_map[seat.seat_id] = (student, exam_id, subject)
+
+                # Convert to database objects
+                for seat_id, (student, exam_id, subject) in allocations_map.items():
+                    allocations_to_save.append(SeatingAllocation(
+                        usn=student.usn,
+                        seat_id=seat_id,
+                        exam_id=exam_id
+                    ))
+                    # For conflict calculations
+                    seat_obj = next(s for b in sem_benches for s in b if s.seat_id == seat_id)
+                    bench_subjects[(seat_obj.room_id, seat_obj.bench_number)].append(subject)
+
+        # Save allocations
+        db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
 
+        # Count conflicts
+        conflicts = 0
+        for bench, subs in bench_subjects.items():
+            if len(subs) > 1 and len(set(subs)) < len(subs):
+                conflicts += 1
+
         return jsonify({
-            "success":   True,
-            "message":   f"Seating generated for {len(allocations)} students",
-            "allocated": len(allocations)
+            "success": True,
+            "message": f"Seating arrangement generated for {len(allocations_to_save)} students. Benches with adjacent same-subject seats: {conflicts}",
+            "allocated": len(allocations_to_save),
+            "conflicts": conflicts
         })
 
     except Exception as e:
@@ -437,11 +775,22 @@ def generate_allocation():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@allocation_bp.route('/api/allocation/<int:exam_id>', methods=['GET'])
-def get_allocation(exam_id):
+@allocation_bp.route('/api/allocation/session', methods=['GET'])
+def get_session_allocation():
     try:
-        allocations = SeatingAllocation.query.filter_by(exam_id=exam_id).all()
-        # Manual serialization to ensure frontend gets everything
+        date_str = request.args.get('date')
+        session = request.args.get('session')
+
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
+
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == date_val, Exam.session == session)\
+            .all()
+
         data = []
         for a in allocations:
             data.append({
@@ -458,40 +807,119 @@ def get_allocation(exam_id):
                 'exam_id': a.exam_id,
                 'subject': a.exam.subject if a.exam else ''
             })
+
+        # Get seats in the rooms of these allocations
+        room_ids = list(set(a.seat.room_id for a in allocations if a.seat))
+        seats_data = []
+        if room_ids:
+            all_seats = Seat.query.filter(Seat.room_id.in_(room_ids)).all()
+            seats_data = [{
+                'seat_id': s.seat_id,
+                'room_id': s.room_id,
+                'bench_number': s.bench_number,
+                'seat_position': s.seat_position
+            } for s in all_seats]
+
         return jsonify({
             "success": True,
-            "data":    data,
-            "total":   len(data)
+            "data": data,
+            "seats": seats_data,
+            "total": len(data)
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@allocation_bp.route('/api/allocation/<int:exam_id>', methods=['DELETE'])
-def delete_allocation(exam_id):
+@allocation_bp.route('/api/allocation/move', methods=['PUT'])
+def move_allocation():
     try:
-        deleted = SeatingAllocation.query.filter_by(exam_id=exam_id).delete()
+        data = request.get_json()
+        allocation_id = data.get('allocation_id')
+        target_seat_id = data.get('target_seat_id')
+
+        if not allocation_id or not target_seat_id:
+            return jsonify({"success": False, "error": "allocation_id and target_seat_id are required"}), 400
+
+        alloc = SeatingAllocation.query.get(allocation_id)
+        if not alloc:
+            return jsonify({"success": False, "error": "Allocation not found"}), 404
+
+        old_seat_id = alloc.seat_id
+
+        # Check if the target seat is already occupied
+        target_alloc = SeatingAllocation.query.filter_by(seat_id=target_seat_id).first()
+
+        if target_alloc:
+            # Swap seats
+            alloc.seat_id = target_seat_id
+            target_alloc.seat_id = old_seat_id
+        else:
+            # Move to empty seat
+            alloc.seat_id = target_seat_id
+
         db.session.commit()
         return jsonify({
             "success": True,
-            "message": f"Deleted {deleted} allocations"
+            "message": "Seating arrangement updated successfully."
         })
     except Exception as e:
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@allocation_bp.route('/api/allocation/session', methods=['DELETE'])
+def delete_session_allocation():
+    try:
+        date_str = request.args.get('date')
+        session = request.args.get('session')
+
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
+
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+        exams = Exam.query.filter_by(date=date_val, session=session).all()
+        exam_ids = [e.id for e in exams]
+
+        if exam_ids:
+            deleted = SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
+            db.session.commit()
+            return jsonify({
+                "success": True,
+                "message": f"Deleted {deleted} allocations for this session."
+            })
+        else:
+            return jsonify({
+                "success": True,
+                "message": "No allocations to delete for this session."
+            })
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+
 # =====================================================================
 # REPORTS ROUTES
 # =====================================================================
-@reports_bp.route('/api/reports/<int:exam_id>/excel', methods=['GET'])
-def download_excel(exam_id):
+@reports_bp.route('/api/reports/session/excel', methods=['GET'])
+def download_session_excel():
     try:
-        exam        = Exam.query.get(exam_id)
-        allocations = SeatingAllocation.query.filter_by(exam_id=exam_id).all()
+        date_str = request.args.get('date')
+        session = request.args.get('session')
+
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
+
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == date_val, Exam.session == session)\
+            .all()
 
         if not allocations:
-            return jsonify({"success": False, "error": "No allocation found"}), 404
+            return jsonify({"success": False, "error": "No allocations found for this session."}), 404
 
         output    = io.BytesIO()
         workbook  = xlsxwriter.Workbook(output, {'in_memory': True})
@@ -503,12 +931,12 @@ def download_excel(exam_id):
         alt_fmt    = workbook.add_format({'border': 1, 'bg_color': '#f0f4ff'})
 
         worksheet.merge_range(
-            'A1:G1',
-            f"Seating Chart — {exam.subject} | Date: {exam.date} | Sem: {exam.sem} | Branch: {exam.branch}",
+            'A1:I1',
+            f"Seating Chart — Session: {date_str} {session}",
             title_fmt
         )
 
-        headers = ['#', 'USN', 'Student Name', 'Branch', 'Room', 'Bench No.', 'Seat Position']
+        headers = ['#', 'USN', 'Student Name', 'Branch', 'Sem', 'Subject', 'Room', 'Bench No.', 'Seat Position']
         for col, h in enumerate(headers):
             worksheet.write(1, col, h, header_fmt)
 
@@ -516,9 +944,11 @@ def download_excel(exam_id):
         worksheet.set_column('B:B', 18)
         worksheet.set_column('C:C', 25)
         worksheet.set_column('D:D', 12)
-        worksheet.set_column('E:E', 10)
-        worksheet.set_column('F:F', 12)
-        worksheet.set_column('G:G', 15)
+        worksheet.set_column('E:E', 8)
+        worksheet.set_column('F:F', 15)
+        worksheet.set_column('G:G', 12)
+        worksheet.set_column('H:H', 12)
+        worksheet.set_column('I:I', 15)
 
         for i, a in enumerate(allocations):
             row = i + 2
@@ -527,9 +957,11 @@ def download_excel(exam_id):
             worksheet.write(row, 1, a.usn, fmt)
             worksheet.write(row, 2, a.student.name if a.student else '', fmt)
             worksheet.write(row, 3, a.student.branch if a.student else '', fmt)
-            worksheet.write(row, 4, f"Room {a.seat.room_id}" if a.seat else '', fmt)
-            worksheet.write(row, 5, a.seat.bench_number if a.seat else '', fmt)
-            worksheet.write(row, 6, f"Seat {a.seat.seat_position}" if a.seat else '', fmt)
+            worksheet.write(row, 4, a.student.sem if a.student else '', fmt)
+            worksheet.write(row, 5, a.exam.subject if a.exam else '', fmt)
+            worksheet.write(row, 6, a.seat.classroom.room_number if (a.seat and a.seat.classroom) else f"Room {a.seat.room_id}" if a.seat else '', fmt)
+            worksheet.write(row, 7, a.seat.bench_number if a.seat else '', fmt)
+            worksheet.write(row, 8, f"Seat {a.seat.seat_position}" if a.seat else '', fmt)
 
         workbook.close()
         output.seek(0)
@@ -538,23 +970,31 @@ def download_excel(exam_id):
             output,
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             as_attachment=True,
-            download_name=f"seating_{exam.subject}_{exam.date}.xlsx"
+            download_name=f"seating_{date_str}_{session}.xlsx"
         )
 
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@reports_bp.route('/api/reports/<int:exam_id>/pdf', methods=['GET'])
-def download_pdf(exam_id):
+@reports_bp.route('/api/reports/session/pdf', methods=['GET'])
+def download_session_pdf():
     try:
-        exam = Exam.query.get(exam_id)
-        if not exam:
-            return jsonify({"success": False, "error": "Exam not found"}), 404
+        date_str = request.args.get('date')
+        session = request.args.get('session')
 
-        allocations = SeatingAllocation.query.filter_by(exam_id=exam_id).all()
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
+
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == date_val, Exam.session == session)\
+            .all()
+
         if not allocations:
-            return jsonify({"success": False, "error": "No allocation found"}), 404
+            return jsonify({"success": False, "error": "No allocations found for this session."}), 404
 
         # Group allocations by room_id
         room_allocations = defaultdict(list)
@@ -575,10 +1015,11 @@ def download_pdf(exam_id):
             bottomMargin=25
         )
 
+        from reportlab.lib.styles import ParagraphStyle
         styles = getSampleStyleSheet()
         title_style = styles['Title']
-        title_style.fontSize = 18
-        title_style.leading = 22
+        title_style.fontSize = 16
+        title_style.leading = 20
         title_style.alignment = 1
 
         sub_style = styles['Normal']
@@ -586,15 +1027,26 @@ def download_pdf(exam_id):
         sub_style.leading = 13
         sub_style.alignment = 1
 
+        cell_style = ParagraphStyle(
+            'GridCell',
+            parent=styles['Normal'],
+            fontSize=7,
+            leading=8,
+            alignment=1 # Center
+        )
+
         story = []
 
         for idx, classroom in enumerate(classrooms):
             # Header
-            story.append(Paragraph(f"Room Number: {classroom.room_number}", title_style))
+            story.append(Paragraph(f"<b>Room Number: {classroom.room_number}</b>", title_style))
             story.append(Spacer(1, 4))
-            story.append(Paragraph(f"Exam: {exam.subject}  |  Date: {exam.date}  |  Sem: {exam.sem}", sub_style))
+            story.append(Paragraph(f"Session: {date_str} ({session})", sub_style))
             story.append(Spacer(1, 4))
-            story.append(Paragraph(f"Total students allocated: {len(room_allocations[classroom.room_id])}", sub_style))
+            
+            # Show subjects in this room
+            room_exams = {a.exam.subject for a in room_allocations[classroom.room_id] if a.exam}
+            story.append(Paragraph(f"Subjects: {', '.join(sorted(room_exams))} | Total allocated: {len(room_allocations[classroom.room_id])}", sub_style))
             story.append(Spacer(1, 10))
 
             # Visual Grid
@@ -607,7 +1059,7 @@ def download_pdf(exam_id):
             alloc_map = {}
             for a in room_allocations[classroom.room_id]:
                 if a.seat:
-                    alloc_map[(a.seat.bench_number, a.seat.seat_position)] = a.usn
+                    alloc_map[(a.seat.bench_number, a.seat.seat_position)] = a
 
             # Create Table Data
             # Header Row
@@ -634,7 +1086,12 @@ def download_pdf(exam_id):
                 if b_left <= L:
                     row_cells.append(f"B{b_left}")
                     for pos in range(1, spb + 1):
-                        row_cells.append(alloc_map.get((b_left, pos), "---"))
+                        a = alloc_map.get((b_left, pos))
+                        if a:
+                            display_text = f"<b>{a.usn}</b><br/>{a.exam.subject}"
+                            row_cells.append(Paragraph(display_text, cell_style))
+                        else:
+                            row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
                 else:
                     row_cells.append("")
                     for _ in range(spb):
@@ -648,7 +1105,12 @@ def download_pdf(exam_id):
                 if i < M:
                     row_cells.append(f"B{b_mid}")
                     for pos in range(1, spb + 1):
-                        row_cells.append(alloc_map.get((b_mid, pos), "---"))
+                        a = alloc_map.get((b_mid, pos))
+                        if a:
+                            display_text = f"<b>{a.usn}</b><br/>{a.exam.subject}"
+                            row_cells.append(Paragraph(display_text, cell_style))
+                        else:
+                            row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
                 else:
                     row_cells.append("")
                     for _ in range(spb):
@@ -662,7 +1124,12 @@ def download_pdf(exam_id):
                 if i < R:
                     row_cells.append(f"B{b_right}")
                     for pos in range(1, spb + 1):
-                        row_cells.append(alloc_map.get((b_right, pos), "---"))
+                        a = alloc_map.get((b_right, pos))
+                        if a:
+                            display_text = f"<b>{a.usn}</b><br/>{a.exam.subject}"
+                            row_cells.append(Paragraph(display_text, cell_style))
+                        else:
+                            row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
                 else:
                     row_cells.append("")
                     for _ in range(spb):
@@ -683,8 +1150,8 @@ def download_pdf(exam_id):
                 ('SPAN', (spb + 2, 0), (2 * spb + 2, 0)),
                 ('SPAN', (2 * spb + 4, 0), (3 * spb + 4, 0)),
                 ('FONTSIZE', (0, 1), (-1, -1), 8),
-                ('TOPPADDING', (0, 0), (-1, -1), 3),
-                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
             ]
 
             for r in range(1, max_benches + 1):
@@ -743,8 +1210,9 @@ def download_pdf(exam_id):
             output,
             mimetype='application/pdf',
             as_attachment=True,
-            download_name=f"seating_{exam.subject}_{exam.date}.pdf"
+            download_name=f"seating_{date_str}_{session}.pdf"
         )
 
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
