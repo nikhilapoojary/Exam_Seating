@@ -343,6 +343,20 @@ def upload_timetable():
         df = pd.read_excel(file, header=None)
         
         inserted = 0
+
+        import re
+        sem_val = None
+        # Extract semester from anywhere in the document (usually at the top)
+        for i in range(min(10, len(df))):
+            for j in range(len(df.columns)):
+                cell_val = str(df.iloc[i, j]).strip().upper()
+                if cell_val != 'NAN' and 'SEM' in cell_val:
+                    match = re.search(r'SEM\s*=?\s*(\d+)', cell_val)
+                    if match:
+                        sem_val = int(match.group(1))
+                        break
+            if sem_val is not None:
+                break
         
         # Row 1 is the header row, skip it (from row 2 onwards)
         for index, row in df.iloc[1:].iterrows():
@@ -375,7 +389,7 @@ def upload_timetable():
                     exam = Exam(
                         subject=item['subject'],
                         date=date_val,
-                        sem=None,
+                        sem=sem_val,
                         branch=branch,
                         session='MN'
                     )
@@ -389,7 +403,7 @@ def upload_timetable():
                     exam = Exam(
                         subject=item['subject'],
                         date=date_val,
-                        sem=None,
+                        sem=sem_val,
                         branch=branch,
                         session='AN'
                     )
