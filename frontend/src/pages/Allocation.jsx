@@ -1,0 +1,575 @@
+import React, { useState, useEffect } from 'react';
+import { Card, Row, Col, Select, Button, message, Popconfirm, Tag, Spin, Empty, Alert, Tabs, Modal, Statistic, Input } from 'antd';
+import { ThunderboltOutlined, FilePdfOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import axios from 'axios';
+
+const API = axios.create({ baseURL: 'http://localhost:5000' });
+
+const Allocation = () => {
+  const navigate = useNavigate();
+
+  const [exams, setExams] = useState([]);
+  const [classrooms, setClassrooms] = useState([]);
+  const [selectedSession, setSelectedSession] = useState(null);
+  const [mixSems, setMixSems] = useState(true);
+  const [allocations, setAllocations] = useState([]);
+  const [roomSeats, setRoomSeats] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [searchUsn, setSearchUsn] = useState('');
+
+  const [isErrorModalVisible, setIsErrorModalVisible] = useState(false);
+  const [errorModalContent, setErrorModalContent] = useState({ students: 0, available: 0 });
+  const [otherError, setOtherError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  const fetchExams = async () => {
+    try {
+      const res = await API.get('/api/exams');
+      setExams(res.data.data || []);
+    } catch {
+      message.error('Failed to fetch exams');
+    }
+  };
+
+  useEffect(() => {
+    fetchExams();
+    API.get('/api/classrooms').then(res => setClassrooms(res.data.data || []));
+  }, []);
+
+  const fetchAllocations = async (sessionKey) => {
+    if (!sessionKey) return;
+    const [date, session] = sessionKey.split('_');
+    setLoading(true);
+    try {
+      const res = await API.get('/api/allocation/session', { params: { date, session } });
+      if (res.data.success) {
+        setAllocations(res.data.data || []);
+        setRoomSeats(res.data.seats || []);
+      } else {
+        setAllocations([]);
+        setRoomSeats([]);
+      }
+    } catch {
+      setAllocations([]);
+      setRoomSeats([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSessionChange = (val) => {
+    setSelectedSession(val);
+    setOtherError('');
+    setSuccessMsg('');
+    fetchAllocations(val);
+  };
+
+  const handleGenerate = async () => {
+    if (!selectedSession) return message.warning('Select a session first');
+    const [date, session] = selectedSession.split('_');
+    setGenerating(true);
+    setOtherError('');
+    setSuccessMsg('');
+    try {
+      const res = await API.post('/api/allocation/generate', { date, session, mix_sems: mixSems });
+      if (res.data.success) {
+        setSuccessMsg(`✅ Seating generated successfully for ${res.data.allocated} students!`);
+        setTimeout(() => setSuccessMsg(''), 3000);
+        fetchAllocations(selectedSession);
+      } else {
+        handleGenerationError(res.data.error);
+      }
+    } catch (err) {
+      const errorMsg = err.response?.data?.error || 'Generation failed';
+      handleGenerationError(errorMsg);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleGenerationError = (errorMsg) => {
+    const match = errorMsg.match(/Students:\s*(\d+),\s*Available:\s*(\d+)/i);
+    if (match) {
+      const x = parseInt(match[1], 10);
+      const y = parseInt(match[2], 10);
+      setErrorModalContent({ students: x, available: y });
+      setIsErrorModalVisible(true);
+    } else {
+      setOtherError(errorMsg);
+    }
+  };
+
+  const handleDragStart = (e, allocationId) => {
+    e.dataTransfer.setData('text/plain', String(allocationId));
+  };
+
+  const handleDrop = async (e, targetSeatId) => {
+    e.preventDefault();
+    const allocationIdStr = e.dataTransfer.getData('text/plain');
+    if (!allocationIdStr) return;
+    const allocationId = parseInt(allocationIdStr, 10);
+
+    try {
+      const res = await API.put('/api/allocation/move', {
+        allocation_id: allocationId,
+        target_seat_id: targetSeatId
+      });
+      if (res.data.success) {
+        message.success('Seat swapped successfully');
+        fetchAllocations(selectedSession);
+      } else {
+        message.error(res.data.error);
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to move seat');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedSession) return;
+    const [date, session] = selectedSession.split('_');
+    try {
+      const res = await API.delete('/api/allocation/session', { params: { date, session } });
+      if (res.data.success) {
+        message.success(res.data.message);
+        setAllocations([]);
+        setRoomSeats([]);
+      }
+    } catch {
+      message.error('Delete failed');
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!selectedSession) return;
+    const [date, session] = selectedSession.split('_');
+    try {
+      message.loading('Generating PDF...', 1.5);
+      const res = await API.get('/api/reports/session/pdf', {
+        params: { date, session },
+        responseType: 'blob'
+      });
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const link = document.createElement('a');
+      link.href = window.URL.createObjectURL(blob);
+      link.download = `seating_chart_${date}_${session}.pdf`;
+      link.click();
+    } catch {
+      message.error('Failed to download PDF');
+    }
+  };
+
+  const uniqueSessions = [];
+  const seenSessions = new Set();
+  exams.forEach(e => {
+    const key = `${e.date}_${e.session || 'MN'}`;
+    if (!seenSessions.has(key)) {
+      seenSessions.add(key);
+      uniqueSessions.push({
+        key,
+        date: e.date,
+        session: e.session || 'MN',
+        label: `${e.date} (${e.session || 'MN'})`
+      });
+    }
+  });
+  uniqueSessions.sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.session.localeCompare(a.session);
+  });
+
+  const selectedSessionExams = selectedSession
+    ? exams.filter(e => {
+        const [date, session] = selectedSession.split('_');
+        return e.date === date && (e.session || 'MN') === session;
+      })
+    : [];
+
+  const hasExamsWithoutSem = selectedSessionExams.some(e => e.sem === null || e.sem === undefined);
+
+  const uniqueBranches = Array.from(new Set(allocations.map(a => a.branch).filter(Boolean)));
+  const colorsList = ['#1890ff', '#52c41a', '#fa8c16', '#722ed1', '#eb2f96'];
+  const getBranchColor = (branch) => {
+    if (!branch) return '#d9d9d9';
+    const idx = uniqueBranches.indexOf(branch);
+    if (idx !== -1) {
+      return colorsList[idx % colorsList.length];
+    }
+    return '#d9d9d9';
+  };
+
+  const roomsUsed = Array.from(new Set(allocations.map(a => a.room_id).filter(Boolean))).length;
+  const uniqueRooms = Array.from(
+    new Map(
+      allocations
+        .filter(a => a.room_id)
+        .map(a => [a.room_id, a.room_number || `Room ${a.room_id}`])
+    )
+  );
+
+  const renderColumnGroup = (roomConfig, type, startBench, count) => {
+    const benches = [];
+    const spb = roomConfig.seats_per_bench || 2;
+
+    for (let i = 0; i < count; i++) {
+      const benchNum = startBench + i;
+      benches.push(
+        <div key={benchNum} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <div style={{ width: 35, fontWeight: 'bold', fontSize: 12, color: '#8c8c8c', textAlign: 'right' }}>
+            B{benchNum}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {Array.from({ length: spb }).map((_, idx) => {
+              const seatPos = idx + 1;
+              const seatAlloc = allocations.find(
+                a => a.room_id === roomConfig.room_id &&
+                  a.bench_number === benchNum &&
+                  a.seat_position === seatPos
+              );
+              const usn = seatAlloc?.usn || '';
+              const branch = seatAlloc?.branch || '';
+              const subject = seatAlloc?.subject || '';
+              const displayName = usn ? usn.slice(-6) : '—';
+              const isHighlighted = searchUsn && usn && usn.toUpperCase().includes(searchUsn);
+              const bgColor = usn ? getBranchColor(branch) : '#f5f5f5';
+
+              const seatObj = roomSeats.find(
+                s => s.room_id === roomConfig.room_id &&
+                  s.bench_number === benchNum &&
+                  s.seat_position === seatPos
+              );
+              const seatId = seatObj?.seat_id;
+
+              return (
+                <div
+                  key={seatPos}
+                  draggable={!!usn}
+                  onDragStart={(e) => usn && handleDragStart(e, seatAlloc.allocation_id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => seatId && handleDrop(e, seatId)}
+                  style={{
+                    width: 90,
+                    height: 42,
+                    border: isHighlighted ? '2px dashed #fadb14' : '1px solid #d9d9d9',
+                    borderRadius: 6,
+                    backgroundColor: isHighlighted ? '#fffb8f' : bgColor,
+                    color: isHighlighted ? '#000000' : (usn ? '#ffffff' : '#bfbfbf'),
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    boxShadow: usn ? '0 2px 4px rgba(0,0,0,0.1)' : 'none',
+                    transition: 'all 0.3s',
+                    cursor: usn ? 'grab' : 'default'
+                  }}
+                  title={usn ? `${seatAlloc.student_name} (${branch})` : 'Empty Seat'}
+                >
+                  {usn ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{displayName}</span>
+                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2 }}>{subject}</span>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: '12px' }}>—</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ textAlign: 'center', fontWeight: 'bold', marginBottom: 16, fontSize: 14, color: '#262626', backgroundColor: '#fafafa', padding: '6px 12px', borderRadius: 4, border: '1px solid #f0f0f0' }}>
+          {type === 'LEFT' && 'COLUMN 1 (Left)'}
+          {type === 'MIDDLE' && 'COLUMN 2 (Middle)'}
+          {type === 'RIGHT' && 'COLUMN 3 (Right)'}
+        </div>
+        {benches}
+      </div>
+    );
+  };
+
+  const renderRoomGrid = (roomId) => {
+    const roomConfig = classrooms.find(c => c.room_id === parseInt(roomId, 10));
+    if (!roomConfig) return null;
+
+    const L = roomConfig.left_benches || 0;
+    const M = roomConfig.middle_benches || 0;
+    const R = roomConfig.right_benches || 0;
+
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', gap: 40, padding: '24px 16px', overflowX: 'auto', backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid #f0f0f0' }}>
+        {renderColumnGroup(roomConfig, 'LEFT', 1, L)}
+        <div style={{ width: 1, backgroundColor: '#f0f0f0', alignSelf: 'stretch', margin: '0 8px' }} />
+        {renderColumnGroup(roomConfig, 'MIDDLE', L + 1, M)}
+        <div style={{ width: 1, backgroundColor: '#f0f0f0', alignSelf: 'stretch', margin: '0 8px' }} />
+        {renderColumnGroup(roomConfig, 'RIGHT', L + M + 1, R)}
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ padding: 24, background: '#f5f7fa', minHeight: '100vh' }}>
+      <h2 style={{ marginBottom: 24, fontSize: 24, fontWeight: 600 }}>Seating Allocation</h2>
+
+      <Card style={{ marginBottom: 24, boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
+        <Row gutter={[16, 16]} align="middle">
+          <Col xs={24} md={10}>
+            <Select
+              placeholder="Select an exam session to allocate"
+              style={{ width: '100%', height: 40 }}
+              onChange={handleSessionChange}
+              value={selectedSession}
+              size="large"
+            >
+              {uniqueSessions.map(s => (
+                <Select.Option key={s.key} value={s.key}>
+                  {s.label}
+                </Select.Option>
+              ))}
+            </Select>
+          </Col>
+          <Col xs={24} md={5}>
+            <Select
+              value={mixSems}
+              onChange={setMixSems}
+              style={{ width: '100%', height: 40 }}
+              size="large"
+            >
+              <Select.Option value={true}>Mix Different Semesters</Select.Option>
+              <Select.Option value={false}>Keep Semesters Separate</Select.Option>
+            </Select>
+          </Col>
+          <Col>
+            <Button
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              loading={generating}
+              onClick={handleGenerate}
+              disabled={!selectedSession || hasExamsWithoutSem}
+              size="large"
+              style={{ height: 40 }}
+            >
+              Generate Seating
+            </Button>
+          </Col>
+          <Col>
+            <Button
+              type="default"
+              icon={<FilePdfOutlined />}
+              onClick={handleDownloadPdf}
+              disabled={!selectedSession || allocations.length === 0}
+              size="large"
+              style={{ height: 40 }}
+            >
+              Download PDF
+            </Button>
+          </Col>
+          <Col>
+            <Popconfirm
+              title="Clear all allocations for this session?"
+              onConfirm={handleDelete}
+              okText="Yes" cancelText="No"
+              disabled={!selectedSession || allocations.length === 0}
+            >
+              <Button
+                danger
+                icon={<DeleteOutlined />}
+                disabled={!selectedSession || allocations.length === 0}
+                size="large"
+                style={{ height: 40 }}
+              >
+                Clear Allocation
+              </Button>
+            </Popconfirm>
+          </Col>
+        </Row>
+        
+        {successMsg && (
+          <Alert
+            message={successMsg}
+            type="success"
+            showIcon
+            style={{ marginTop: 16 }}
+          />
+        )}
+        
+        {otherError && (
+          <Alert
+            message={otherError}
+            type="error"
+            showIcon
+            style={{ marginTop: 16 }}
+          />
+        )}
+      </Card>
+
+      {hasExamsWithoutSem && (
+        <Alert
+          message="Semester Configuration Required"
+          description={
+            <div>
+              <p>Some exams scheduled in this session do not have a semester assigned (this happens when importing a timetable).</p>
+              <p>Please set their semesters below before generating seating:</p>
+              <div style={{ marginTop: 12, background: '#fff', padding: 12, borderRadius: 6, border: '1px solid #ffe58f' }}>
+                {selectedSessionExams.filter(e => e.sem === null || e.sem === undefined).map(e => (
+                  <div key={e.id} style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontWeight: 'bold', minWidth: 200 }}>{e.subject} ({e.branch}):</span>
+                    <Select
+                      placeholder="Assign Semester"
+                      style={{ width: 150 }}
+                      onChange={async (val) => {
+                        try {
+                          await API.put(`/api/exams/${e.id}`, { sem: val });
+                          message.success(`Assigned Sem ${val} to ${e.subject}`);
+                          fetchExams();
+                        } catch {
+                          message.error('Failed to assign semester');
+                        }
+                      }}
+                    >
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map(s => (
+                        <Select.Option key={s} value={s}>Sem {s}</Select.Option>
+                      ))}
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            </div>
+          }
+          type="warning"
+          showIcon
+          style={{ marginBottom: 24 }}
+        />
+      )}
+
+      {selectedSession && !hasExamsWithoutSem && selectedSessionExams.length > 0 && (
+        <Card style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }} title="Session Details">
+          <Row gutter={[16, 16]}>
+            <Col xs={12} sm={6}>
+              <Statistic title="Session Date" value={selectedSession.split('_')[0]} />
+            </Col>
+            <Col xs={12} sm={6}>
+              <Statistic title="Session Time" value={selectedSession.split('_')[1] === 'MN' ? 'Morning (MN)' : 'Afternoon (AN)'} />
+            </Col>
+            <Col xs={12} sm={6}>
+              <Statistic title="Allocated Students" value={allocations.length} />
+            </Col>
+            <Col xs={12} sm={6}>
+              <Statistic title="Rooms Used" value={roomsUsed} />
+            </Col>
+          </Row>
+          <div style={{ marginTop: 12 }}>
+            <b>Exams in this session:</b>{' '}
+            {selectedSessionExams.map(e => (
+              <Tag key={e.id} color="purple">
+                {e.subject} (Sem {e.sem} - {e.branch})
+              </Tag>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Spin spinning={loading}>
+        {allocations.length > 0 ? (
+          <Card style={{ boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontWeight: 'bold', color: '#595959' }}>Branch Colors:</span>
+                {uniqueBranches.map(branch => (
+                  <Tag key={branch} color={getBranchColor(branch)} style={{ color: '#fff', fontWeight: 'bold', padding: '4px 10px', borderRadius: 4 }}>
+                    {branch}
+                  </Tag>
+                ))}
+              </div>
+              <div>
+                <Input
+                  placeholder="Search USN to highlight"
+                  prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
+                  value={searchUsn}
+                  onChange={e => setSearchUsn(e.target.value.toUpperCase())}
+                  style={{ width: 280, height: 38, borderRadius: 6 }}
+                  allowClear
+                />
+              </div>
+            </div>
+
+            {uniqueRooms.length > 1 ? (
+              <Tabs defaultActiveKey={uniqueRooms[0][0].toString()} type="card">
+                {uniqueRooms.map(([roomId, roomNum]) => (
+                  <Tabs.TabPane tab={roomNum} key={roomId.toString()}>
+                    {renderRoomGrid(roomId)}
+                  </Tabs.TabPane>
+                ))}
+              </Tabs>
+            ) : (
+              uniqueRooms.length === 1 && renderRoomGrid(uniqueRooms[0][0])
+            )}
+          </Card>
+        ) : (
+          selectedSession && !hasExamsWithoutSem && (
+            <div style={{ marginTop: 16 }}>
+              <Empty description="No allocation found for this session. Click Generate Seating to create one." />
+            </div>
+          )
+        )}
+      </Spin>
+
+      <Modal
+        title={<span style={{ color: '#ff4d4f', fontSize: 18, fontWeight: 'bold' }}>⚠️ Not Enough Seats!</span>}
+        open={isErrorModalVisible}
+        onCancel={() => setIsErrorModalVisible(false)}
+        footer={[
+          <Button key="cancel" size="large" onClick={() => setIsErrorModalVisible(false)}>
+            Cancel
+          </Button>,
+          <Button key="go" type="primary" size="large" onClick={() => {
+            setIsErrorModalVisible(false);
+            navigate('/classrooms');
+          }}>
+            Go to Classrooms
+          </Button>
+        ]}
+      >
+        <div style={{ padding: '12px 0' }}>
+          <Alert 
+            type="error" 
+            message="Cannot generate seating arrangement." 
+            style={{ marginBottom: 16, fontWeight: 'bold' }} 
+          />
+          <Card size="small" style={{ marginBottom: 16, background: '#fafafa' }}>
+            <p style={{ margin: '4px 0', fontSize: 15 }}>Students to seat: <strong>{errorModalContent.students}</strong></p>
+            <p style={{ margin: '4px 0', fontSize: 15 }}>Available seats: <strong>{errorModalContent.available}</strong></p>
+            <p style={{ margin: '8px 0 4px', fontSize: 15, color: '#ff4d4f', fontWeight: 'bold' }}>
+              Seats needed: {errorModalContent.students} - {errorModalContent.available} = {errorModalContent.students - errorModalContent.available} more seats required
+            </p>
+          </Card>
+          <p style={{ fontSize: 15, color: '#595959', marginBottom: 16 }}>
+            Please add <strong>{errorModalContent.students - errorModalContent.available}</strong> more seats by adding a new classroom before generating the seating arrangement.
+          </p>
+          
+          {classrooms.length > 0 && (
+            <div>
+              <p style={{ fontWeight: 'bold', marginBottom: 8 }}>Current classrooms:</p>
+              <div style={{ maxHeight: 150, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4, padding: 8 }}>
+                {classrooms.map(c => (
+                  <div key={c.room_id} style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #f0f0f0', padding: '4px 0' }}>
+                    <span>Room {c.room_number}:</span>
+                    <strong>{c.capacity} seats</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+};
+
+export default Allocation;

@@ -1,9 +1,21 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Card, Select, Button, Upload, Table, Tag, Space, message, Input, Divider, Popconfirm, Typography } from 'antd';
-import { UploadOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import axios from '../api/axios';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { Card, Select, Button, Upload, Table, Tag, Space, message, Input, Divider, Popconfirm, Typography, Row, Col, Avatar, Drawer } from 'antd';
+import { UploadOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, UserOutlined } from '@ant-design/icons';
+import axios from 'axios';
 
+const API = axios.create({ baseURL: 'http://localhost:5000' });
 const { Title, Text } = Typography;
+
+const BRANCH_COLORS = {
+  AIML: '#1890ff',
+  CSBS: '#52c41a',
+  CSDS: '#722ed1',
+  CSE: '#13c2c2',
+  ISE: '#fa8c16',
+  ECE: '#f5222d',
+  ME: '#faad14',
+  CV: '#eb2f96',
+};
 
 const Students = () => {
   const [students, setStudents] = useState([]);
@@ -16,8 +28,10 @@ const Students = () => {
   const [fileList, setFileList] = useState([]);
   const [uploadHistory, setUploadHistory] = useState([]);
   
-  const [filterBranch, setFilterBranch] = useState('All');
-  const [filterSem, setFilterSem] = useState('All');
+  const [searchText, setSearchText] = useState('');
+  
+  const [isDrawerVisible, setIsDrawerVisible] = useState(false);
+  const [selectedGroup, setSelectedGroup] = useState(null);
 
   const inputRef = useRef(null);
 
@@ -28,7 +42,7 @@ const Students = () => {
   const fetchStudents = async () => {
     setLoading(true);
     try {
-      const response = await axios.get('/api/students');
+      const response = await API.get('/api/students');
       if (response.data.success) {
         setStudents(response.data.data);
       }
@@ -41,10 +55,16 @@ const Students = () => {
 
   const handleDelete = async (usn) => {
     try {
-      const res = await axios.delete(`/api/students/${usn}`);
+      const res = await API.delete(`/api/students/${usn}`);
       if (res.data.success) {
         message.success('Student deleted');
         fetchStudents();
+        if (selectedGroup) {
+          setSelectedGroup(prev => ({
+            ...prev,
+            students: prev.students.filter(s => s.usn !== usn)
+          }));
+        }
       }
     } catch (error) {
       message.error('Failed to delete student');
@@ -78,14 +98,14 @@ const Students = () => {
     }
 
     const file = fileList[0];
-    const actualFile = file.originFileObj || file; // Ant Design wraps the file; get the real File object
+    const actualFile = file.originFileObj || file;
     const formData = new FormData();
     formData.append('file', actualFile);
     formData.append('branch', selectedBranch);
     formData.append('sem', selectedSem);
 
     try {
-      const response = await axios.post('/api/students/upload', formData, {
+      const response = await API.post('/api/students/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       
@@ -145,34 +165,48 @@ const Students = () => {
         return Upload.LIST_IGNORE;
       }
       setFileList([file]);
-      return false; // Prevent automatic upload
+      return false;
     },
     fileList,
     accept: ".xlsx"
   };
 
-  const filteredStudents = students.filter(student => {
-    const branchMatch = filterBranch === 'All' || student.branch === filterBranch;
-    const semMatch = filterSem === 'All' || String(student.sem) === String(filterSem);
-    return branchMatch && semMatch;
-  });
+  const groupedStudents = useMemo(() => {
+    const groups = {};
+    students.forEach(student => {
+      const key = `${student.branch}-${student.sem}`;
+      if (!groups[key]) {
+        groups[key] = {
+          branch: student.branch,
+          sem: student.sem,
+          students: []
+        };
+      }
+      groups[key].students.push(student);
+    });
+    return Object.values(groups).sort((a, b) => {
+      if (a.branch !== b.branch) return a.branch.localeCompare(b.branch);
+      return a.sem - b.sem;
+    });
+  }, [students]);
 
-  const columns = [
-    {
-      title: 'USN',
-      dataIndex: 'usn',
-      key: 'usn',
-    },
-    {
-      title: 'Name',
-      dataIndex: 'name',
-      key: 'name',
-    },
+  const filteredStudents = useMemo(() => {
+    if (!searchText) return students;
+    const lowerSearch = searchText.toLowerCase();
+    return students.filter(s => 
+      s.usn.toLowerCase().includes(lowerSearch) || 
+      s.name.toLowerCase().includes(lowerSearch)
+    );
+  }, [students, searchText]);
+
+  const flatColumns = [
+    { title: 'USN', dataIndex: 'usn', key: 'usn' },
+    { title: 'Name', dataIndex: 'name', key: 'name' },
     {
       title: 'Branch',
       dataIndex: 'branch',
       key: 'branch',
-      render: (branch) => <Tag color="blue">{branch}</Tag>
+      render: (branch) => <Tag color={BRANCH_COLORS[branch] || '#8c8c8c'}>{branch}</Tag>
     },
     {
       title: 'Sem',
@@ -191,11 +225,30 @@ const Students = () => {
     },
   ];
 
+  const drawerColumns = [
+    { title: 'USN', dataIndex: 'usn', key: 'usn' },
+    { title: 'Name', dataIndex: 'name', key: 'name' },
+    {
+      title: 'Action',
+      key: 'action',
+      render: (_, record) => (
+        <Popconfirm title="Sure to delete?" onConfirm={() => handleDelete(record.usn)}>
+          <Button type="text" danger icon={<DeleteOutlined />} />
+        </Popconfirm>
+      ),
+    },
+  ];
+
+  const handleViewStudents = (group) => {
+    setSelectedGroup(group);
+    setIsDrawerVisible(true);
+  };
+
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       <Card title="Upload Excel files (Columns: usn, name)">
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Space>
+          <Space wrap>
             <Select
               placeholder="Select Branch"
               style={{ width: 200 }}
@@ -231,7 +284,7 @@ const Students = () => {
             />
           </Space>
           
-          <Space>
+          <Space wrap>
             <Upload {...uploadProps}>
               <Button icon={<UploadOutlined />}>Select Excel File</Button>
             </Upload>
@@ -259,35 +312,81 @@ const Students = () => {
         </Space>
       </Card>
 
-      <Card>
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          <Space style={{ marginBottom: 16 }}>
-            <Select
-              value={filterBranch}
-              onChange={setFilterBranch}
-              style={{ width: 150 }}
-              options={[{ label: 'All Branches', value: 'All' }, ...branches.map(b => ({ label: b, value: b }))]}
+      <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+        <Card>
+          <Row justify="space-between" align="middle" gutter={[16, 16]}>
+            <Col>
+              <Title level={4} style={{ margin: 0 }}>
+                Total Students: {students.length} across {groupedStudents.length} groups
+              </Title>
+            </Col>
+            <Col>
+              <Input
+                placeholder="Search USN or Name"
+                prefix={<SearchOutlined />}
+                value={searchText}
+                onChange={e => setSearchText(e.target.value)}
+                style={{ width: 250 }}
+                allowClear
+              />
+            </Col>
+          </Row>
+        </Card>
+
+        {searchText ? (
+          <Card>
+            <Table 
+              columns={flatColumns} 
+              dataSource={filteredStudents} 
+              rowKey="usn" 
+              loading={loading}
+              pagination={{ pageSize: 10 }}
             />
-            <Select
-              value={filterSem}
-              onChange={setFilterSem}
-              style={{ width: 150 }}
-              options={[{ label: 'All Semesters', value: 'All' }, ...[1,2,3,4,5,6,7,8].map(s => ({ label: `Sem ${s}`, value: s }))]}
-            />
-            <Button onClick={() => { setFilterBranch('All'); setFilterSem('All'); }}>Clear Filters</Button>
-          </Space>
-          
-          <Text strong>Showing {filteredStudents.length} of {students.length} students</Text>
-          
-          <Table 
-            columns={columns} 
-            dataSource={filteredStudents} 
-            rowKey="usn" 
-            loading={loading}
-            pagination={{ pageSize: 10 }}
-          />
-        </Space>
-      </Card>
+          </Card>
+        ) : (
+          <Row gutter={[16, 16]}>
+            {groupedStudents.map(group => (
+              <Col xs={24} sm={12} lg={6} key={`${group.branch}-${group.sem}`}>
+                <Card 
+                  hoverable 
+                  actions={[
+                    <Button type="link" onClick={() => handleViewStudents(group)}>
+                      View Students
+                    </Button>
+                  ]}
+                >
+                  <Card.Meta
+                    avatar={
+                      <Avatar 
+                        style={{ backgroundColor: BRANCH_COLORS[group.branch] || '#8c8c8c' }} 
+                        icon={<UserOutlined />} 
+                        size="large"
+                      />
+                    }
+                    title={`${group.branch} — Semester ${group.sem}`}
+                    description={`${group.students.length} students`}
+                  />
+                </Card>
+              </Col>
+            ))}
+          </Row>
+        )}
+      </Space>
+
+      <Drawer
+        title={selectedGroup ? `${selectedGroup.branch} — Semester ${selectedGroup.sem} Students (${selectedGroup.students.length})` : 'Students'}
+        placement="right"
+        width={500}
+        onClose={() => setIsDrawerVisible(false)}
+        open={isDrawerVisible}
+      >
+        <Table 
+          columns={drawerColumns} 
+          dataSource={selectedGroup ? selectedGroup.students : []} 
+          rowKey="usn" 
+          pagination={{ pageSize: 10 }}
+        />
+      </Drawer>
     </Space>
   );
 };
