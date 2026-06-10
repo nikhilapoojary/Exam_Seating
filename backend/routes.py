@@ -1379,3 +1379,78 @@ def download_session_pdf():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@students_bp.route('/api/student/seating/<usn>', methods=['GET'])
+def get_student_seating(usn):
+    try:
+        allocations = SeatingAllocation.query.filter(db.func.lower(SeatingAllocation.usn) == usn.lower()).all()
+        
+        if not allocations:
+            return jsonify({"message": "No seating allocation found for this USN"}), 404
+            
+        results = []
+        for alloc in allocations:
+            if not alloc.seat or not alloc.exam or not alloc.student:
+                continue
+                
+            seat = alloc.seat
+            exam = alloc.exam
+            classroom = seat.classroom
+            student = alloc.student
+            
+            # Determine column
+            bench = seat.bench_number
+            L = classroom.left_benches or 0
+            M = classroom.middle_benches or 0
+            
+            if bench <= L:
+                bench_column = "Left"
+                relative_bench = bench
+            elif bench <= L + M:
+                bench_column = "Middle"
+                relative_bench = bench - L
+            else:
+                bench_column = "Right"
+                relative_bench = bench - (L + M)
+                
+            # Determine seat position subtitle
+            spb = classroom.seats_per_bench or 2
+            pos = seat.seat_position
+            
+            if spb == 2:
+                pos_label = "Left" if pos == 1 else "Right"
+            else:
+                if pos == 1:
+                    pos_label = "Left"
+                elif pos == 2:
+                    pos_label = "Middle"
+                else:
+                    pos_label = "Right"
+                    
+            # Create label: Seat position initial + relative bench number
+            seat_label = pos_label[0].upper() + str(relative_bench)
+            
+            # Format session
+            session_str = "Morning" if exam.session == 'MN' else "Afternoon" if exam.session == 'AN' else exam.session
+            
+            # Format date
+            date_str = exam.date.strftime('%d-%m-%Y') if exam.date else ''
+            
+            results.append({
+                "student_name": student.name,
+                "usn": student.usn,
+                "subject_name": exam.subject,
+                "exam_date": date_str,
+                "session": session_str,
+                "room_number": classroom.room_number,
+                "bench_column": bench_column,
+                "seat_label": seat_label,
+                "pos_label": pos_label
+            })
+            
+        if not results:
+            return jsonify({"message": "No seating allocation found for this USN"}), 404
+            
+        return jsonify(results), 200
+        
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500

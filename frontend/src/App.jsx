@@ -15,6 +15,8 @@ import {
 
 import Students from './pages/Students'
 import Allocation from './pages/Allocation'
+import StudentPortal from './pages/StudentPortal'
+import { UserOutlined } from '@ant-design/icons'
 
 // Axios base configuration
 const API = axios.create({
@@ -809,7 +811,7 @@ function Reports() {
 // MAIN ROUTER SHELL
 // =====================================================================
 const menuItems = [
-  { key: '/', icon: <DashboardOutlined />, label: 'Dashboard' },
+  { key: '/admin', icon: <DashboardOutlined />, label: 'Dashboard' },
   { key: '/students', icon: <TeamOutlined />, label: 'Students' },
   { key: '/classrooms', icon: <HomeOutlined />, label: 'Classrooms' },
   { key: '/exams', icon: <CalendarOutlined />, label: 'Exams' },
@@ -817,9 +819,49 @@ const menuItems = [
   { key: '/reports', icon: <FileTextOutlined />, label: 'Reports' },
 ]
 
+function LandingPage() {
+  const navigate = useNavigate()
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', justifyContent: 'center', alignItems: 'center', background: '#f0f2f5' }}>
+      <Title level={2} style={{ marginBottom: 48 }}>🎓 Automatic Exam Seating System</Title>
+      <Space size="large" wrap style={{ justifyContent: 'center' }}>
+        <Card 
+          hoverable 
+          onClick={() => navigate('/admin')} 
+          style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+        >
+          <DashboardOutlined style={{ fontSize: 64, color: '#1890ff' }} />
+          <Title level={3} style={{ marginTop: 16 }}>Admin Portal</Title>
+          <Text type="secondary">Manage students, classrooms, exams and generate seating arrangements.</Text>
+        </Card>
+        <Card 
+          hoverable 
+          onClick={() => navigate('/student-portal')} 
+          style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+        >
+          <UserOutlined style={{ fontSize: 64, color: '#52c41a' }} />
+          <Title level={3} style={{ marginTop: 16 }}>Student Portal</Title>
+          <Text type="secondary">View your exam seating allocation using your USN.</Text>
+        </Card>
+      </Space>
+    </div>
+  )
+}
+
 export default function App() {
   const navigate = useNavigate()
   const location = useLocation()
+
+  const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal'
+
+  if (isPublicPage) {
+    return (
+      <Routes>
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/student-portal" element={<StudentPortal />} />
+      </Routes>
+    )
+  }
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -849,11 +891,20 @@ export default function App() {
           padding: '0 24px',
           borderBottom: '1px solid #f0f0f0',
           display: 'flex',
-          alignItems: 'center'
+          alignItems: 'center',
+          justifyContent: 'space-between'
         }}>
           <Title level={4} style={{ margin: 0, color: '#001529' }}>
             Automatic Exam Seating Arrangement System
           </Title>
+          <Button 
+            type="dashed" 
+            icon={<UserOutlined />} 
+            onClick={() => navigate('/student-portal')}
+            style={{ fontWeight: 500 }}
+          >
+            Go to Student Portal
+          </Button>
         </Header>
 
         <Content style={{
@@ -862,12 +913,14 @@ export default function App() {
           minHeight: 'calc(100vh - 64px)'
         }}>
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/admin" element={<Dashboard />} />
             <Route path="/students" element={<Students />} />
             <Route path="/classrooms" element={<Classrooms />} />
             <Route path="/exams" element={<Exams />} />
             <Route path="/allocation" element={<Allocation />} />
             <Route path="/reports" element={<Reports />} />
+            {/* Catch-all for unknown admin routes, map to dashboard */}
+            <Route path="*" element={<Dashboard />} />
           </Routes>
         </Content>
       </Layout>
