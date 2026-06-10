@@ -492,7 +492,17 @@ const Allocation = () => {
                   placeholder="Search USN to highlight"
                   prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
                   value={searchUsn}
-                  onChange={e => setSearchUsn(e.target.value.toUpperCase())}
+                  onChange={e => {
+                    const val = e.target.value.toUpperCase();
+                    setSearchUsn(val);
+                    if (val && val.length >= 3) {
+                      const foundAlloc = allocations.find(a => a.usn && a.usn.toUpperCase().includes(val));
+                      if (foundAlloc && foundAlloc.room_id) {
+                        // We will use a custom event to tell Tabs to switch if needed
+                        window.dispatchEvent(new CustomEvent('switchTab', { detail: foundAlloc.room_id.toString() }));
+                      }
+                    }
+                  }}
                   style={{ width: 280, height: 38, borderRadius: 6 }}
                   allowClear
                 />
@@ -500,13 +510,7 @@ const Allocation = () => {
             </div>
 
             {uniqueRooms.length > 1 ? (
-              <Tabs defaultActiveKey={uniqueRooms[0][0].toString()} type="card">
-                {uniqueRooms.map(([roomId, roomNum]) => (
-                  <Tabs.TabPane tab={roomNum} key={roomId.toString()}>
-                    {renderRoomGrid(roomId)}
-                  </Tabs.TabPane>
-                ))}
-              </Tabs>
+              <TabsSwitcher uniqueRooms={uniqueRooms} renderRoomGrid={renderRoomGrid} />
             ) : (
               uniqueRooms.length === 1 && renderRoomGrid(uniqueRooms[0][0])
             )}
@@ -569,6 +573,30 @@ const Allocation = () => {
         </div>
       </Modal>
     </div>
+  );
+};
+
+const TabsSwitcher = ({ uniqueRooms, renderRoomGrid }) => {
+  const [activeTab, setActiveTab] = useState(uniqueRooms[0][0].toString());
+
+  useEffect(() => {
+    const handleSwitch = (e) => {
+      if (e.detail) {
+        setActiveTab(e.detail);
+      }
+    };
+    window.addEventListener('switchTab', handleSwitch);
+    return () => window.removeEventListener('switchTab', handleSwitch);
+  }, []);
+
+  return (
+    <Tabs activeKey={activeTab} onChange={setActiveTab} type="card">
+      {uniqueRooms.map(([roomId, roomNum]) => (
+        <Tabs.TabPane tab={roomNum} key={roomId.toString()}>
+          {renderRoomGrid(roomId)}
+        </Tabs.TabPane>
+      ))}
+    </Tabs>
   );
 };
 

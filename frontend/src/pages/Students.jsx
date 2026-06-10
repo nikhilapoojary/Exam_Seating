@@ -71,6 +71,18 @@ const Students = () => {
     }
   };
 
+  const handleDeleteGroup = async (branch, sem) => {
+    try {
+      const res = await API.delete('/api/students/group', { params: { branch, sem } });
+      if (res.data.success) {
+        message.success(res.data.message);
+        fetchStudents();
+      }
+    } catch (error) {
+      message.error(error.response?.data?.error || 'Failed to delete group');
+    }
+  };
+
   const handleAddBranch = (e) => {
     e.preventDefault();
     if (customBranch && !branches.includes(customBranch)) {
@@ -352,7 +364,17 @@ const Students = () => {
                   actions={[
                     <Button type="link" onClick={() => handleViewStudents(group)}>
                       View Students
-                    </Button>
+                    </Button>,
+                    <Popconfirm 
+                      title={`Delete all ${group.students.length} students in this group?`} 
+                      onConfirm={() => handleDeleteGroup(group.branch, group.sem)}
+                      okText="Yes"
+                      cancelText="No"
+                    >
+                      <Button type="text" danger icon={<DeleteOutlined />}>
+                        Delete Group
+                      </Button>
+                    </Popconfirm>
                   ]}
                 >
                   <Card.Meta

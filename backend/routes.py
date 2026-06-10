@@ -123,6 +123,27 @@ def delete_student(usn):
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
+@students_bp.route('/api/students/group', methods=['DELETE'])
+def delete_student_group():
+    try:
+        branch = request.args.get('branch')
+        sem = request.args.get('sem')
+        
+        if not branch or not sem:
+            return jsonify({"success": False, "error": "Branch and semester are required"}), 400
+            
+        deleted_count = Student.query.filter_by(branch=branch, sem=sem).delete()
+        db.session.commit()
+        
+        return jsonify({
+            "success": True, 
+            "message": f"Successfully deleted {deleted_count} students from {branch} Sem {sem}",
+            "deleted": deleted_count
+        })
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
 
 # =====================================================================
 # CLASSROOMS ROUTES
@@ -605,71 +626,96 @@ def generate_allocation():
                 "error": f"Not enough seats! Students: {total_needed}, Available: {total_available}"
             }), 400
 
-        # Group students by branch
-        students_by_branch = defaultdict(list)
-        student_details = {} # usn -> (exam_id, subject)
-        
-        for exam in exams:
-            st_list = exam_to_students[exam.id]
-            for s in st_list:
-                students_by_branch[s.branch].append(s)
-                student_details[s.usn] = (exam.id, exam.subject)
-
-        # Sort students in each branch by USN
-        for branch in students_by_branch:
-            students_by_branch[branch].sort(key=lambda s: s.usn)
-
         allocations_to_save = []
+        block_idx = 0
         
-        for block in available_blocks:
-            if not block: continue
+        # Group exams by semester
+        sems = sorted(list(set(e.sem for e in exams if e.sem is not None)))
+        
+        if mix_sems:
+            # Process all exams together
+            process_groups = [(None, exams)]
+        else:
+            # Process each semester separately
+            process_groups = [(sem, [e for e in exams if e.sem == sem]) for sem in sems]
             
-            # Find the max seats per bench in this block
-            max_spb = max(len(bench) for bench in block)
+        for sem_key, group_exams in process_groups:
+            students_by_group = defaultdict(list)
+            student_details = {} # usn -> (exam_id, subject)
             
-            active_branches = [None] * max_spb
-            
-            def get_next_largest_branch():
-                best_branch = None
-                max_len = 0
-                for b, st_list in students_by_branch.items():
-                    if b not in active_branches and len(st_list) > max_len:
-                        max_len = len(st_list)
-                        best_branch = b
-                return best_branch
+            for exam in group_exams:
+                st_list = exam_to_students[exam.id]
+                for s in st_list:
+                    group_key = (s.sem, s.branch)
+                    students_by_group[group_key].append(s)
+                    student_details[s.usn] = (exam.id, exam.subject)
 
-            for p in range(max_spb):
-                active_branches[p] = get_next_largest_branch()
+            # Sort students in each group by USN
+            for group_key in students_by_group:
+                students_by_group[group_key].sort(key=lambda s: s.usn)
 
-            for bench in block:
-                for p in range(len(bench)):
-                    seat = bench[p]
+            while block_idx < len(available_blocks) and sum(len(lst) for lst in students_by_group.values()) > 0:
+                block = available_blocks[block_idx]
+                block_idx += 1
+                if not block: continue
+                
+                # Find the max seats per bench in this block
+                max_spb = max(len(bench) for bench in block)
+                
+                active_branches = [None] * max_spb
+                
+                def get_next_largest_group():
+                    best_group = None
+                    max_len = 0
+                    active_sems = set(g[0] for g in active_branches if g is not None)
                     
-                    if active_branches[p] is not None and len(students_by_branch[active_branches[p]]) == 0:
-                        active_branches[p] = get_next_largest_branch()
+                    # First priority: pick a group with a DIFFERENT semester
+                    for g, st_list in students_by_group.items():
+                        if g not in active_branches and g[0] not in active_sems and len(st_list) > max_len:
+                            max_len = len(st_list)
+                            best_group = g
+                            
+                    # Second priority: if no different semester available, pick any unused group (e.g. mix_sems=False)
+                    if best_group is None:
+                        for g, st_list in students_by_group.items():
+                            if g not in active_branches and len(st_list) > max_len:
+                                max_len = len(st_list)
+                                best_group = g
+                                
+                    return best_group
+
+                for p in range(max_spb):
+                    active_branches[p] = get_next_largest_group()
+
+                for bench in block:
+                    for p in range(len(bench)):
+                        seat = bench[p]
                         
-                    branch_to_use = active_branches[p]
-                    
-                    if branch_to_use is None or len(students_by_branch[branch_to_use]) == 0:
-                        # Fallback if no independent branches left
-                        fallback_branch = None
-                        max_l = 0
-                        for b, st_list in students_by_branch.items():
-                            if len(st_list) > max_l:
-                                max_l = len(st_list)
-                                fallback_branch = b
-                        if fallback_branch:
-                            active_branches[p] = fallback_branch
-                            branch_to_use = fallback_branch
+                        if active_branches[p] is not None and len(students_by_group[active_branches[p]]) == 0:
+                            active_branches[p] = get_next_largest_group()
+                            
+                        group_to_use = active_branches[p]
+                        
+                        if group_to_use is None or len(students_by_group[group_to_use]) == 0:
+                            # Absolute fallback if all independent groups are already in active_branches
+                            fallback_group = None
+                            max_l = 0
+                            for g, st_list in students_by_group.items():
+                                if len(st_list) > max_l:
+                                    max_l = len(st_list)
+                                    fallback_group = g
+                            if fallback_group:
+                                active_branches[p] = fallback_group
+                                group_to_use = fallback_group
 
-                    if branch_to_use is not None and len(students_by_branch[branch_to_use]) > 0:
-                        student = students_by_branch[branch_to_use].pop(0)
-                        exam_id, subject = student_details[student.usn]
-                        allocations_to_save.append(SeatingAllocation(
-                            usn=student.usn,
-                            seat_id=seat.seat_id,
-                            exam_id=exam_id
-                        ))
+                        if group_to_use is not None and len(students_by_group[group_to_use]) > 0:
+                            student = students_by_group[group_to_use].pop(0)
+                            exam_id, subject = student_details[student.usn]
+                            allocations_to_save.append(SeatingAllocation(
+                                usn=student.usn,
+                                seat_id=seat.seat_id,
+                                exam_id=exam_id
+                            ))
 
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
