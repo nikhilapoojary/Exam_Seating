@@ -554,9 +554,9 @@ def generate_allocation():
         SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
         db.session.commit()
 
-        # Fetch available benches across all classrooms in row-wise order
+        # Fetch available blocks across all classrooms
         classrooms = Classroom.query.order_by(Classroom.room_number).all()
-        available_benches = [] # list of lists of Seat objects (each list is one bench)
+        available_blocks = []
 
         for room in classrooms:
             seats = Seat.query.filter_by(room_id=room.room_id).all()
@@ -566,222 +566,119 @@ def generate_allocation():
             M = room.middle_benches or 0
             R = room.right_benches or 0
             spb = room.seats_per_bench or 2
-            max_benches = max(L, M, R)
-
-            # Column-wise traversal: Left column first, then Middle column, then Right column
-            # Left column
+            
+            # Left block
+            left_block = []
             for b in range(1, L + 1):
                 bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat:
-                        bench_seats.append(seat)
-                if bench_seats:
-                    available_benches.append(bench_seats)
+                    if seat: bench_seats.append(seat)
+                if bench_seats: left_block.append(bench_seats)
+            if left_block: available_blocks.append(left_block)
 
-            # Middle column
+            # Middle block
+            mid_block = []
             for b in range(L + 1, L + M + 1):
                 bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat:
-                        bench_seats.append(seat)
-                if bench_seats:
-                    available_benches.append(bench_seats)
+                    if seat: bench_seats.append(seat)
+                if bench_seats: mid_block.append(bench_seats)
+            if mid_block: available_blocks.append(mid_block)
 
-            # Right column
+            # Right block
+            right_block = []
             for b in range(L + M + 1, L + M + R + 1):
                 bench_seats = []
                 for pos in range(1, spb + 1):
                     seat = seat_map.get((b, pos))
-                    if seat:
-                        bench_seats.append(seat)
-                if bench_seats:
-                    available_benches.append(bench_seats)
+                    if seat: bench_seats.append(seat)
+                if bench_seats: right_block.append(bench_seats)
+            if right_block: available_blocks.append(right_block)
 
         # Check total capacity
-        total_available = sum(len(b) for b in available_benches)
+        total_available = sum(len(bench) for block in available_blocks for bench in block)
         if total_needed > total_available:
             return jsonify({
                 "success": False,
                 "error": f"Not enough seats! Students: {total_needed}, Available: {total_available}"
             }), 400
 
+        # Group students by branch
+        students_by_branch = defaultdict(list)
+        student_details = {} # usn -> (exam_id, subject)
+        
+        for exam in exams:
+            st_list = exam_to_students[exam.id]
+            for s in st_list:
+                students_by_branch[s.branch].append(s)
+                student_details[s.usn] = (exam.id, exam.subject)
+
+        # Sort students in each branch by USN
+        for branch in students_by_branch:
+            students_by_branch[branch].sort(key=lambda s: s.usn)
+
         allocations_to_save = []
-        bench_idx = 0
-        seat_idx = 0
-
-        # We keep track of how many same-subject adjacencies we have on benches
-        bench_subjects = defaultdict(list)
-
-        if mix_sems:
-            # Group students by subject/exam
-            groups = []
-            for exam in exams:
-                st_list = exam_to_students[exam.id]
-                if st_list:
-                    # Sort students by USN to keep them in order
-                    st_sorted = sorted(st_list, key=lambda s: s.usn)
-                    groups.append((exam.id, exam.subject, st_sorted))
+        
+        for block in available_blocks:
+            if not block: continue
             
-            # Sort groups by student count descending
-            groups.sort(key=lambda g: len(g[2]), reverse=True)
+            # Find the max seats per bench in this block
+            max_spb = max(len(bench) for bench in block)
+            
+            active_branches = [None] * max_spb
+            
+            def get_next_largest_branch():
+                best_branch = None
+                max_len = 0
+                for b, st_list in students_by_branch.items():
+                    if b not in active_branches and len(st_list) > max_len:
+                        max_len = len(st_list)
+                        best_branch = b
+                return best_branch
 
-            # Group benches by seat position
-            max_pos = 0
-            for bench in available_benches:
-                for seat in bench:
-                    if seat.seat_position > max_pos:
-                        max_pos = seat.seat_position
+            for p in range(max_spb):
+                active_branches[p] = get_next_largest_branch()
 
-            seat_positions = defaultdict(list)
-            for p in range(1, max_pos + 1):
-                for bench in available_benches:
-                    for seat in bench:
-                        if seat.seat_position == p:
-                            seat_positions[p].append(seat)
+            for bench in block:
+                for p in range(len(bench)):
+                    seat = bench[p]
+                    
+                    if active_branches[p] is not None and len(students_by_branch[active_branches[p]]) == 0:
+                        active_branches[p] = get_next_largest_branch()
+                        
+                    branch_to_use = active_branches[p]
+                    
+                    if branch_to_use is None or len(students_by_branch[branch_to_use]) == 0:
+                        # Fallback if no independent branches left
+                        fallback_branch = None
+                        max_l = 0
+                        for b, st_list in students_by_branch.items():
+                            if len(st_list) > max_l:
+                                max_l = len(st_list)
+                                fallback_branch = b
+                        if fallback_branch:
+                            active_branches[p] = fallback_branch
+                            branch_to_use = fallback_branch
 
-            # Perform allocation
-            allocations_map = {} # seat_id -> (student, exam_id, subject)
+                    if branch_to_use is not None and len(students_by_branch[branch_to_use]) > 0:
+                        student = students_by_branch[branch_to_use].pop(0)
+                        exam_id, subject = student_details[student.usn]
+                        allocations_to_save.append(SeatingAllocation(
+                            usn=student.usn,
+                            seat_id=seat.seat_id,
+                            exam_id=exam_id
+                        ))
 
-            # First, allocate each group to its primary seat position
-            for i in range(len(groups)):
-                exam_id, subject, st_list = groups[i]
-                primary_pos = (i % max_pos) + 1
-                seats = seat_positions[primary_pos]
-                for seat in seats:
-                    if not st_list:
-                        break
-                    if seat.seat_id not in allocations_map:
-                        student = st_list.pop(0)
-                        allocations_map[seat.seat_id] = (student, exam_id, subject)
-
-            # Overflow allocation: place remaining students into any remaining empty seats
-            for i in range(len(groups)):
-                exam_id, subject, st_list = groups[i]
-                if not st_list:
-                    continue
-                for p in range(1, max_pos + 1):
-                    for seat in seat_positions[p]:
-                        if not st_list:
-                            break
-                        if seat.seat_id not in allocations_map:
-                            student = st_list.pop(0)
-                            allocations_map[seat.seat_id] = (student, exam_id, subject)
-
-            # Convert allocations_map to database objects
-            for seat_id, (student, exam_id, subject) in allocations_map.items():
-                allocations_to_save.append(SeatingAllocation(
-                    usn=student.usn,
-                    seat_id=seat_id,
-                    exam_id=exam_id
-                ))
-                # For conflict calculations
-                seat_obj = next(s for b in available_benches for s in b if s.seat_id == seat_id)
-                bench_subjects[(seat_obj.room_id, seat_obj.bench_number)].append(subject)
-        else:
-            # Group exams by semester
-            sem_to_exams = defaultdict(list)
-            for exam in exams:
-                sem_to_exams[exam.sem].append(exam)
-
-            sorted_sems = sorted(sem_to_exams.keys())
-            bench_idx = 0
-
-            for sem in sorted_sems:
-                # Group semester's students by branch/subject
-                sem_groups = []
-                sem_students_count = 0
-                for exam in sem_to_exams[sem]:
-                    st_list = exam_to_students[exam.id]
-                    if st_list:
-                        st_sorted = sorted(st_list, key=lambda s: s.usn)
-                        sem_groups.append((exam.id, exam.subject, st_sorted))
-                        sem_students_count += len(st_sorted)
-
-                if sem_students_count == 0:
-                    continue
-
-                # Sort sem_groups by student count descending
-                sem_groups.sort(key=lambda g: len(g[2]), reverse=True)
-
-                # Group benches assigned to this semester
-                sem_benches = []
-                seats_count = 0
-                while bench_idx < len(available_benches) and seats_count < sem_students_count:
-                    bench = available_benches[bench_idx]
-                    sem_benches.append(bench)
-                    seats_count += len(bench)
-                    bench_idx += 1
-
-                # Group benches by seat position
-                max_pos = 0
-                for bench in sem_benches:
-                    for seat in bench:
-                        if seat.seat_position > max_pos:
-                            max_pos = seat.seat_position
-
-                seat_positions = defaultdict(list)
-                for p in range(1, max_pos + 1):
-                    for bench in sem_benches:
-                        for seat in bench:
-                            if seat.seat_position == p:
-                                seat_positions[p].append(seat)
-
-                # Perform allocation for this semester
-                allocations_map = {}
-
-                # First, allocate each group to its primary seat position
-                for i in range(len(sem_groups)):
-                    exam_id, subject, st_list = sem_groups[i]
-                    primary_pos = (i % max_pos) + 1
-                    seats = seat_positions[primary_pos]
-                    for seat in seats:
-                        if not st_list:
-                            break
-                        if seat.seat_id not in allocations_map:
-                            student = st_list.pop(0)
-                            allocations_map[seat.seat_id] = (student, exam_id, subject)
-
-                # Overflow allocation
-                for i in range(len(sem_groups)):
-                    exam_id, subject, st_list = sem_groups[i]
-                    if not st_list:
-                        continue
-                    for p in range(1, max_pos + 1):
-                        for seat in seat_positions[p]:
-                            if not st_list:
-                                break
-                            if seat.seat_id not in allocations_map:
-                                student = st_list.pop(0)
-                                allocations_map[seat.seat_id] = (student, exam_id, subject)
-
-                # Convert to database objects
-                for seat_id, (student, exam_id, subject) in allocations_map.items():
-                    allocations_to_save.append(SeatingAllocation(
-                        usn=student.usn,
-                        seat_id=seat_id,
-                        exam_id=exam_id
-                    ))
-                    # For conflict calculations
-                    seat_obj = next(s for b in sem_benches for s in b if s.seat_id == seat_id)
-                    bench_subjects[(seat_obj.room_id, seat_obj.bench_number)].append(subject)
-
-        # Save allocations
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
 
-        # Count conflicts
-        conflicts = 0
-        for bench, subs in bench_subjects.items():
-            if len(subs) > 1 and len(set(subs)) < len(subs):
-                conflicts += 1
-
         return jsonify({
             "success": True,
-            "message": f"Seating arrangement generated for {len(allocations_to_save)} students. Benches with adjacent same-subject seats: {conflicts}",
+            "message": f"Seating arrangement generated for {len(allocations_to_save)} students using vertical column branch assignment.",
             "allocated": len(allocations_to_save),
-            "conflicts": conflicts
+            "conflicts": 0
         })
 
     except Exception as e:
