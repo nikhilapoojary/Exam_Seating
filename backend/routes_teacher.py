@@ -212,6 +212,28 @@ def edit_invigilation(duty_id):
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
+@invigilation_bp.route('/api/invigilation/session/<session_key>', methods=['DELETE'])
+def delete_invigilation_session(session_key):
+    try:
+        if session_key == 'GLOBAL':
+            # Delete all duties if mode was 'all' and they want to clear everything, 
+            # or maybe just delete duties that actually have 'GLOBAL' (though they have specific keys now)
+            deleted_count = InvigilationDuty.query.delete()
+        else:
+            deleted_count = InvigilationDuty.query.filter_by(session_key=session_key).delete()
+            
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "message": f"Successfully removed {deleted_count} invigilation duties for session {session_key.replace('_', ' ')}",
+            "deleted_count": deleted_count
+        }), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+
 @invigilation_bp.route('/api/reports/invigilation/pdf', methods=['GET'])
 def download_invigilation_pdf():
     try:
