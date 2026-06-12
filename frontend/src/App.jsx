@@ -686,29 +686,59 @@ function Exams() {
 function Reports() {
   const [exams, setExams] = useState([])
   const [selectedSession, setSelectedSession] = useState(null)
+  const [reportMode, setReportMode] = useState(() => {
+    // Primary: read from localStorage (set by Allocation page dropdown)
+    const stored = localStorage.getItem('allocationMode')
+    return stored || null // null means we need to auto-detect
+  })
   const [downloading, setDownloading] = useState({ pdf: false, excel: false })
 
   useEffect(() => {
     API.get('/api/exams').then(res => setExams(res.data.data || []))
+    // Only auto-detect from backend if no explicit selection in localStorage
+    if (!localStorage.getItem('allocationMode')) {
+      API.get('/api/allocation/detect_mode').then(res => {
+        if (res.data.success) {
+          setReportMode(res.data.mode)
+        } else {
+          setReportMode('single')
+        }
+      }).catch(() => setReportMode('single'))
+    }
   }, [])
 
   const handleDownload = async (type) => {
-    if (!selectedSession) return message.warning('Select a session first')
-    const [date, session] = selectedSession.split('_')
+    if (reportMode === 'single' && !selectedSession) return message.warning('Select a session first')
     setDownloading(prev => ({ ...prev, [type]: true }))
     try {
-      const res = await API.get(
-        `/api/reports/session/${type}`,
-        {
-          params: { date, session },
-          responseType: 'blob'
+      let res;
+      let ext = type === 'pdf' ? 'pdf' : 'xlsx'
+      let filename = '';
+
+      if (reportMode === 'all') {
+        if (type === 'excel') {
+          res = await API.get('/api/reports/all_sessions/excel', { responseType: 'blob' })
+          filename = 'global_seating_arrangement.xlsx'
+        } else {
+          res = await API.get('/api/reports/all_sessions/pdf', { responseType: 'blob' })
+          filename = 'global_seating_arrangement.pdf'
         }
-      )
-      const ext = type === 'pdf' ? 'pdf' : 'xlsx'
+      } else {
+        const [date, session] = selectedSession.split('_')
+        res = await API.get(
+          `/api/reports/session/${type}`,
+          {
+            params: { date, session },
+            responseType: 'blob'
+          }
+        )
+        filename = `seating_${date}_${session}.${ext}`
+      }
+      
       const url = window.URL.createObjectURL(new Blob([res.data]))
       const link = document.createElement('a')
       link.href = url
-      link.setAttribute('download', `seating_${date}_${session}.${ext}`)
+      link.setAttribute('download', filename)
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -740,37 +770,54 @@ function Reports() {
     return b.session.localeCompare(a.session)
   })
 
+  if (reportMode === null) {
+    return (
+      <div>
+        <Title level={3}>Reports</Title>
+        <Spin tip="Detecting allocation mode..." size="large">
+          <div style={{ padding: 50 }} />
+        </Spin>
+      </div>
+    )
+  }
+
   return (
     <div>
       <Title level={3}>Reports</Title>
 
       <Alert
-        message="Generate seating allocation first from the Allocation page before downloading reports."
-        type="info"
+        message={
+          reportMode === 'all'
+            ? "Global allocation detected — Same seating for all exam days. Download your report below."
+            : "Generate seating allocation first from the Allocation page before downloading reports."
+        }
+        type={reportMode === 'all' ? 'success' : 'info'}
         showIcon
         style={{ marginBottom: 16 }}
       />
 
       <Card title="Download Seating Report">
         <Space direction="vertical" size="large" style={{ width: '100%' }}>
-          <div>
-            <div style={{ marginBottom: 8 }}><b>Step 1:</b> Select an exam session</div>
-            <Select
-              placeholder="Select exam session"
-              style={{ width: 400 }}
-              onChange={setSelectedSession}
-              value={selectedSession}
-            >
-              {uniqueSessions.map(s => (
-                <Select.Option key={s.key} value={s.key}>
-                  {s.label}
-                </Select.Option>
-              ))}
-            </Select>
-          </div>
+          {reportMode === 'single' && (
+            <div>
+              <div style={{ marginBottom: 8 }}><b>Step 1:</b> Select an exam session</div>
+              <Select
+                placeholder="Select exam session"
+                style={{ width: 400 }}
+                onChange={setSelectedSession}
+                value={selectedSession}
+              >
+                {uniqueSessions.map(s => (
+                  <Select.Option key={s.key} value={s.key}>
+                    {s.label}
+                  </Select.Option>
+                ))}
+              </Select>
+            </div>
+          )}
 
           <div>
-            <div style={{ marginBottom: 8 }}><b>Step 2:</b> Download report</div>
+            <div style={{ marginBottom: 8 }}><b>{reportMode === 'single' ? 'Step 2' : ''}:</b> Download report</div>
             <Row gutter={16}>
               <Col>
                 <Button
@@ -780,7 +827,7 @@ function Reports() {
                   icon={<FilePdfOutlined />}
                   loading={downloading.pdf}
                   onClick={() => handleDownload('pdf')}
-                  disabled={!selectedSession}
+                  disabled={reportMode === 'single' && !selectedSession}
                   style={{ background: '#ff4d4f', borderColor: '#ff4d4f' }}
                 >
                   Download PDF
@@ -793,7 +840,7 @@ function Reports() {
                   icon={<FileExcelOutlined />}
                   loading={downloading.excel}
                   onClick={() => handleDownload('excel')}
-                  disabled={!selectedSession}
+                  disabled={reportMode === 'single' && !selectedSession}
                   style={{ background: '#52c41a', borderColor: '#52c41a' }}
                 >
                   Download Excel
