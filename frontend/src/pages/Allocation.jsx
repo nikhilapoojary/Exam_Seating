@@ -206,6 +206,22 @@ const Allocation = () => {
 
   const handleDelete = () => handleDeleteSession(selectedSession);
 
+  const handleClearAll = async () => {
+    try {
+      // Delete all sessions one by one
+      await Promise.all(allSessions.map(sess => {
+        const [date, session] = sess.key.split('_');
+        return API.delete('/api/allocation/session', { params: { date, session } });
+      }));
+      message.success('All allocations cleared successfully');
+      fetchAllSessions();
+      setAllocations([]);
+      setRoomSeats([]);
+    } catch {
+      message.error('Failed to clear all allocations');
+    }
+  };
+
   const handleDownloadPdf = async () => {
     if (allocationMode === 'single' && !selectedSession) return;
     try {
@@ -237,6 +253,8 @@ const Allocation = () => {
 
   const uniqueSessions = [];
   const seenSessions = new Set();
+  // Build a set of already-allocated session keys
+  const allocatedSessionKeys = new Set(allSessions.map(s => s.key));
   exams.forEach(e => {
     const key = `${e.date}_${e.session || 'MN'}`;
     if (!seenSessions.has(key)) {
@@ -253,6 +271,8 @@ const Allocation = () => {
     if (a.date !== b.date) return b.date.localeCompare(a.date);
     return b.session.localeCompare(a.session);
   });
+  // Filter out sessions that already have allocations
+  const availableSessions = uniqueSessions.filter(s => !allocatedSessionKeys.has(s.key));
 
   const selectedSessionExams = selectedSession
     ? exams.filter(e => {
@@ -413,7 +433,7 @@ const Allocation = () => {
                 value={selectedSession}
                 size="large"
               >
-                {uniqueSessions.map(s => (
+                {availableSessions.map(s => (
                   <Select.Option key={s.key} value={s.key}>
                     {s.label}
                   </Select.Option>
@@ -457,26 +477,7 @@ const Allocation = () => {
               Download PDF
             </Button>
           </Col>
-          {allocationMode === 'single' && (
-            <Col>
-              <Popconfirm
-                title="Clear all allocations for this session?"
-                onConfirm={handleDelete}
-                okText="Yes" cancelText="No"
-                disabled={!selectedSession || allocations.length === 0}
-              >
-                <Button
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={!selectedSession || allocations.length === 0}
-                  size="large"
-                  style={{ height: 40 }}
-                >
-                  Clear Allocation
-                </Button>
-              </Popconfirm>
-            </Col>
-          )}
+
         </Row>
         
         {successMsg && (
@@ -499,7 +500,25 @@ const Allocation = () => {
       </Card>
 
       {allocationMode === 'all' && (
-        <Card style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }} title="Allocated Sessions">
+        <Card
+          style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}
+          title="Allocated Sessions"
+          extra={
+            allSessions.length > 0 ? (
+              <Popconfirm
+                title="Clear ALL session allocations? This cannot be undone."
+                onConfirm={handleClearAll}
+                okText="Yes, Clear All"
+                cancelText="Cancel"
+                okButtonProps={{ danger: true }}
+              >
+                <Button danger size="small" icon={<DeleteOutlined />}>
+                  Clear All
+                </Button>
+              </Popconfirm>
+            ) : null
+          }
+        >
           {allSessions.length === 0 ? (
             <Empty description="No sessions have been allocated globally yet." />
           ) : (
@@ -572,7 +591,21 @@ const Allocation = () => {
       )}
 
       {selectedSession && !hasExamsWithoutSem && selectedSessionExams.length > 0 && (
-        <Card style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }} title="Session Details">
+        <Card style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }} title="Session Details"
+          extra={
+            allocations.length > 0 && allocationMode === 'single' ? (
+              <Popconfirm
+                title="Clear all allocations for this session?"
+                onConfirm={handleDelete}
+                okText="Yes" cancelText="No"
+              >
+                <Button danger icon={<DeleteOutlined />} size="small">
+                  Clear Allocation
+                </Button>
+              </Popconfirm>
+            ) : null
+          }
+        >
           <Row gutter={[16, 16]}>
             <Col xs={12} sm={6}>
               <Statistic title="Session Date" value={selectedSession.split('_')[0]} />

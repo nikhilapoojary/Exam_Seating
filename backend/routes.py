@@ -690,23 +690,18 @@ def generate_allocation():
                 for bench in block:
                     for p in range(len(bench)):
                         seat = bench[p]
-                        
-                        if active_branches[p] is not None and len(students_by_group[active_branches[p]]) == 0:
-                            active_branches[p] = get_next_largest_group()
-                            
                         group_to_use = active_branches[p]
-                        
-                        if group_to_use is None or len(students_by_group[group_to_use]) == 0:
-                            # Absolute fallback if all independent groups are already in active_branches
-                            fallback_group = None
-                            max_l = 0
-                            for g, st_list in students_by_group.items():
-                                if len(st_list) > max_l:
-                                    max_l = len(st_list)
-                                    fallback_group = g
-                            if fallback_group:
-                                active_branches[p] = fallback_group
-                                group_to_use = fallback_group
+
+                        # STRICT column assignment: if this group is exhausted,
+                        # leave this seat empty — do NOT spill to another group.
+                        # Only skip to next group if this column was never started
+                        # (group is None, meaning no branch assigned to this column yet).
+                        if group_to_use is None:
+                            # Try to assign a new group to this empty column slot
+                            new_group = get_next_largest_group()
+                            if new_group:
+                                active_branches[p] = new_group
+                                group_to_use = new_group
 
                         if group_to_use is not None and len(students_by_group[group_to_use]) > 0:
                             student = students_by_group[group_to_use].pop(0)
@@ -716,6 +711,7 @@ def generate_allocation():
                                 seat_id=seat.seat_id,
                                 exam_id=exam_id
                             ))
+                        # else: seat remains empty (strict column — branch exhausted)
 
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
@@ -806,10 +802,16 @@ def move_allocation():
         # Check if the target seat is already occupied
         target_alloc = SeatingAllocation.query.filter_by(seat_id=target_seat_id).first()
 
-        if target_alloc:
-            # Swap seats
-            alloc.seat_id = target_seat_id
+        if target_alloc and target_alloc.allocation_id != alloc.allocation_id:
+            # Swap seats using a temporary NULL to avoid unique constraint violation
+            # Step 1: move alloc to a temporary non-existent seat (-1) to free old_seat_id
+            alloc.seat_id = None
+            db.session.flush()
+            # Step 2: move target to old seat
             target_alloc.seat_id = old_seat_id
+            db.session.flush()
+            # Step 3: move alloc to target seat
+            alloc.seat_id = target_seat_id
         else:
             # Move to empty seat
             alloc.seat_id = target_seat_id

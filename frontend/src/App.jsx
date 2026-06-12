@@ -67,8 +67,8 @@ function Dashboard() {
   const alertMsg = noneReady
     ? 'System Inactive — No data found. Please upload students, add classrooms, and schedule exams.'
     : allReady
-    ? 'System Ready — All data is set up. You can now generate seating allocations.'
-    : 'System Partial — Some data is missing. Add students, classrooms, and exams to proceed.'
+      ? 'System Ready — All data is set up. You can now generate seating allocations.'
+      : 'System Partial — Some data is missing. Add students, classrooms, and exams to proceed.'
 
   const cards = [
     { title: 'Total Students', value: stats.students, icon: <TeamOutlined style={{ fontSize: 32, color: '#1890ff' }} />, color: '#e6f7ff' },
@@ -583,7 +583,7 @@ function Exams() {
             <Col span={3}>
               <Form.Item name="sem" label="Semester" rules={[{ required: true, message: 'Select sem' }]}>
                 <Select placeholder="Sem">
-                  {[1,2,3,4,5,6,7,8].map(s => <Select.Option key={s} value={s}>Sem {s}</Select.Option>)}
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map(s => <Select.Option key={s} value={s}>Sem {s}</Select.Option>)}
                 </Select>
               </Form.Item>
             </Col>
@@ -638,23 +638,23 @@ function Exams() {
               { label: 'AN (Afternoon)', value: 'AN' }
             ]}
           />
-          <DatePicker 
-            placeholder="Filter by Date" 
-            value={filterDate} 
-            onChange={setFilterDate} 
-            style={{ width: 150 }} 
+          <DatePicker
+            placeholder="Filter by Date"
+            value={filterDate}
+            onChange={setFilterDate}
+            style={{ width: 150 }}
             allowClear
           />
           <Button onClick={() => { setFilterBranch('All'); setFilterSession('All'); setFilterDate(null); }}>
             Clear Filters
           </Button>
         </Space>
-        
+
         {sortedDates.length === 0 ? (
           <Empty description="No exams found matching filters" />
         ) : (
           sortedDates.map(date => {
-            const dayExams = groupedExams[date].sort((a,b) => (a.session || 'MN').localeCompare(b.session || 'MN')).reverse()
+            const dayExams = groupedExams[date].sort((a, b) => (a.session || 'MN').localeCompare(b.session || 'MN')).reverse()
             return (
               <div key={date} style={{ marginBottom: 24 }}>
                 <Title level={5} style={{ background: '#fafafa', padding: '12px 16px', margin: 0, borderTop: '1px solid #f0f0f0', borderLeft: '4px solid #1890ff' }}>
@@ -734,7 +734,7 @@ function Reports() {
         )
         filename = `seating_${date}_${session}.${ext}`
       }
-      
+
       const url = window.URL.createObjectURL(new Blob([res.data]))
       const link = document.createElement('a')
       link.href = url
@@ -785,16 +785,14 @@ function Reports() {
     <div>
       <Title level={3}>Reports</Title>
 
-      <Alert
-        message={
-          reportMode === 'all'
-            ? "Global allocation detected — Same seating for all exam days. Download your report below."
-            : "Generate seating allocation first from the Allocation page before downloading reports."
-        }
-        type={reportMode === 'all' ? 'success' : 'info'}
-        showIcon
-        style={{ marginBottom: 16 }}
-      />
+      {reportMode === 'all' && (
+        <Alert
+          message="Global allocation detected — Same seating for all exam days. Download your report below."
+          type="success"
+          showIcon
+          style={{ marginBottom: 16 }}
+        />
+      )}
 
       <Card title="Download Seating Report">
         <Space direction="vertical" size="large" style={{ width: '100%' }}>
@@ -817,7 +815,7 @@ function Reports() {
           )}
 
           <div>
-            <div style={{ marginBottom: 8 }}><b>{reportMode === 'single' ? 'Step 2' : ''}:</b> Download report</div>
+            <div style={{ marginBottom: 8 }}>{reportMode === 'single' ? <><b>Step 2:</b> Download report</> : <b>Download report</b>}</div>
             <Row gutter={16}>
               <Col>
                 <Button
@@ -872,18 +870,18 @@ function LandingPage() {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', justifyContent: 'center', alignItems: 'center', background: '#f0f2f5' }}>
       <Title level={2} style={{ marginBottom: 48 }}>🎓 Automatic Exam Seating System</Title>
       <Space size="large" wrap style={{ justifyContent: 'center' }}>
-        <Card 
-          hoverable 
-          onClick={() => navigate('/admin')} 
+        <Card
+          hoverable
+          onClick={() => navigate('/admin')}
           style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
         >
           <DashboardOutlined style={{ fontSize: 64, color: '#1890ff' }} />
           <Title level={3} style={{ marginTop: 16 }}>Admin Portal</Title>
           <Text type="secondary">Manage students, classrooms, exams and generate seating arrangements.</Text>
         </Card>
-        <Card 
-          hoverable 
-          onClick={() => navigate('/student-portal')} 
+        <Card
+          hoverable
+          onClick={() => navigate('/student-portal')}
           style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
         >
           <UserOutlined style={{ fontSize: 64, color: '#52c41a' }} />
@@ -944,9 +942,9 @@ export default function App() {
           <Title level={4} style={{ margin: 0, color: '#001529' }}>
             Automatic Exam Seating Arrangement System
           </Title>
-          <Button 
-            type="dashed" 
-            icon={<UserOutlined />} 
+          <Button
+            type="dashed"
+            icon={<UserOutlined />}
             onClick={() => navigate('/student-portal')}
             style={{ fontWeight: 500 }}
           >
