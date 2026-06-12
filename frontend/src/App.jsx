@@ -16,7 +16,8 @@ import {
 import Students from './pages/Students'
 import Allocation from './pages/Allocation'
 import StudentPortal from './pages/StudentPortal'
-import { UserOutlined } from '@ant-design/icons'
+import Teachers from './pages/Teachers'
+import { UserOutlined, IdcardOutlined } from '@ant-design/icons'
 
 // Axios base configuration
 const API = axios.create({
@@ -862,6 +863,7 @@ const menuItems = [
   { key: '/exams', icon: <CalendarOutlined />, label: 'Exams' },
   { key: '/allocation', icon: <AppstoreOutlined />, label: 'Allocation' },
   { key: '/reports', icon: <FileTextOutlined />, label: 'Reports' },
+  { key: '/teachers', icon: <IdcardOutlined />, label: 'Teachers' },
 ]
 
 function LandingPage() {
@@ -964,6 +966,7 @@ export default function App() {
             <Route path="/exams" element={<Exams />} />
             <Route path="/allocation" element={<Allocation />} />
             <Route path="/reports" element={<Reports />} />
+            <Route path="/teachers" element={<Teachers />} />
             {/* Catch-all for unknown admin routes, map to dashboard */}
             <Route path="*" element={<Dashboard />} />
           </Routes>

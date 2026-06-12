@@ -136,3 +136,24 @@ class SeatingAllocation(db.Model):
             'exam_id':       self.exam_id,
             'subject':       self.exam.subject if self.exam else ''
         }
+
+class InvigilationDuty(db.Model):
+    __tablename__ = 'INVIGILATION_DUTY'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    teacher_id = db.Column(db.Integer, db.ForeignKey('TEACHER.teacher_id'))
+    room_id = db.Column(db.Integer, db.ForeignKey('CLASSROOM.room_id'))
+    session_key = db.Column(db.String(50)) # e.g. "2026-06-08_MN" or "GLOBAL"
+
+    teacher = db.relationship('Teacher')
+    room = db.relationship('Classroom')
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'teacher_id': self.teacher_id,
+            'teacher_name': self.teacher.name if self.teacher else '',
+            'room_id': self.room_id,
+            'room_number': self.room.room_number if self.room else '',
+            'session_key': self.session_key
+        }

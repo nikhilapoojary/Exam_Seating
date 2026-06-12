@@ -642,6 +642,7 @@ def generate_allocation():
         for sem_key, group_exams in process_groups:
             students_by_group = defaultdict(list)
             student_details = {} # usn -> (exam_id, subject)
+            group_to_subject = {}
             
             for exam in group_exams:
                 st_list = exam_to_students[exam.id]
@@ -649,6 +650,7 @@ def generate_allocation():
                     group_key = (s.sem, s.branch)
                     students_by_group[group_key].append(s)
                     student_details[s.usn] = (exam.id, exam.subject)
+                    group_to_subject[group_key] = exam.subject
 
             # Sort students in each group by USN
             for group_key in students_by_group:
@@ -668,14 +670,22 @@ def generate_allocation():
                     best_group = None
                     max_len = 0
                     active_sems = set(g[0] for g in active_branches if g is not None)
+                    active_subjects = set(group_to_subject[g] for g in active_branches if g is not None)
                     
-                    # First priority: pick a group with a DIFFERENT semester
+                    # First priority: DIFFERENT semester AND DIFFERENT subject
                     for g, st_list in students_by_group.items():
-                        if g not in active_branches and g[0] not in active_sems and len(st_list) > max_len:
+                        if g not in active_branches and g[0] not in active_sems and group_to_subject[g] not in active_subjects and len(st_list) > max_len:
                             max_len = len(st_list)
                             best_group = g
                             
-                    # Second priority: if no different semester available, pick any unused group (e.g. mix_sems=False)
+                    # Second priority: DIFFERENT subject (even if same semester)
+                    if best_group is None:
+                        for g, st_list in students_by_group.items():
+                            if g not in active_branches and group_to_subject[g] not in active_subjects and len(st_list) > max_len:
+                                max_len = len(st_list)
+                                best_group = g
+                                
+                    # Third priority: Fallback to anything if absolutely necessary (to avoid infinite loops or empty columns if no other choice)
                     if best_group is None:
                         for g, st_list in students_by_group.items():
                             if g not in active_branches and len(st_list) > max_len:
