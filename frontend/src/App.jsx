@@ -16,6 +16,7 @@ import {
 import Students from './pages/Students'
 import Allocation from './pages/Allocation'
 import StudentPortal from './pages/StudentPortal'
+import TeacherPortal from './pages/TeacherPortal'
 import Teachers from './pages/Teachers'
 import { UserOutlined, IdcardOutlined } from '@ant-design/icons'
 
@@ -890,6 +891,15 @@ function LandingPage() {
           <Title level={3} style={{ marginTop: 16 }}>Student Portal</Title>
           <Text type="secondary">View your exam seating allocation using your USN.</Text>
         </Card>
+        <Card
+          hoverable
+          onClick={() => navigate('/teacher-portal')}
+          style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
+        >
+          <IdcardOutlined style={{ fontSize: 64, color: '#fa8c16' }} />
+          <Title level={3} style={{ marginTop: 16 }}>Teacher Portal</Title>
+          <Text type="secondary">View your invigilation duty and allocated classroom.</Text>
+        </Card>
       </Space>
     </div>
   )
@@ -899,13 +909,14 @@ export default function App() {
   const navigate = useNavigate()
   const location = useLocation()
 
-  const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal'
+  const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal' || location.pathname === '/teacher-portal'
 
   if (isPublicPage) {
     return (
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/student-portal" element={<StudentPortal />} />
+        <Route path="/teacher-portal" element={<TeacherPortal />} />
       </Routes>
     )
   }

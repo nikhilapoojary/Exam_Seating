@@ -287,3 +287,65 @@ def download_invigilation_pdf():
         
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# =====================================================================
+# TEACHER PORTAL — Lookup duties by initials
+# =====================================================================
+@teachers_bp.route('/api/teacher/duties/<initials>', methods=['GET'])
+def get_teacher_duties(initials):
+    """Teacher Portal: look up invigilation duties by teacher initials."""
+    try:
+        # Initials are stored as the email prefix (e.g. "abc@example.com" → initials = "abc")
+        search_email = f"{initials.strip().lower()}@example.com"
+        teacher = Teacher.query.filter(func.lower(Teacher.email) == search_email).first()
+
+        if not teacher:
+            return jsonify({
+                "success": False,
+                "message": "No teacher found with these initials. Please check and try again."
+            }), 404
+
+        duties = InvigilationDuty.query.filter_by(teacher_id=teacher.teacher_id)\
+            .order_by(InvigilationDuty.session_key).all()
+
+        if not duties:
+            return jsonify({
+                "success": True,
+                "teacher_name": teacher.name,
+                "data": [],
+                "message": "No invigilation duties have been assigned yet."
+            }), 200
+
+        results = []
+        for duty in duties:
+            session_key = duty.session_key or ''
+            date_str = ''
+            session_str = ''
+
+            if '_' in session_key:
+                parts = session_key.split('_', 1)
+                date_str = parts[0]  # e.g. "2026-06-08"
+                raw_session = parts[1]  # e.g. "MN" or "AN"
+                session_str = "Morning" if raw_session == 'MN' else "Afternoon" if raw_session == 'AN' else raw_session
+            else:
+                date_str = session_key
+                session_str = session_key
+
+            room_number = duty.room.room_number if duty.room else 'N/A'
+
+            results.append({
+                "date": date_str,
+                "session": session_str,
+                "room_number": room_number,
+                "session_key": session_key
+            })
+
+        return jsonify({
+            "success": True,
+            "teacher_name": teacher.name,
+            "data": results
+        }), 200
+
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
