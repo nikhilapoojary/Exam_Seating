@@ -10,7 +10,7 @@ import {
   DashboardOutlined, TeamOutlined, HomeOutlined, CalendarOutlined,
   AppstoreOutlined, FileTextOutlined, UploadOutlined, DeleteOutlined,
   PlusOutlined, FilePdfOutlined, FileExcelOutlined, ThunderboltOutlined,
-  SearchOutlined
+  SearchOutlined, LockOutlined
 } from '@ant-design/icons'
 
 import Students from './pages/Students'
@@ -869,13 +869,45 @@ const menuItems = [
 
 function LandingPage() {
   const navigate = useNavigate()
+  const [authModal, setAuthModal] = useState({ visible: false, role: null })
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+
+  const handleLogin = () => {
+    if (authModal.role === 'admin') {
+      if (username === 'Admin' && password === 'Admin_SJEC') {
+        sessionStorage.setItem('adminAuth', 'true')
+        message.success('Admin Login Successful')
+        setAuthModal({ visible: false, role: null })
+        navigate('/admin')
+      } else {
+        message.error('Invalid Admin credentials')
+      }
+    } else if (authModal.role === 'teacher') {
+      if (username === 'Teacher' && password === 'Teacher@123') {
+        sessionStorage.setItem('teacherAuth', 'true')
+        message.success('Teacher Login Successful')
+        setAuthModal({ visible: false, role: null })
+        navigate('/teacher-portal')
+      } else {
+        message.error('Invalid Teacher credentials')
+      }
+    }
+  }
+
+  const showModal = (role) => {
+    setUsername('')
+    setPassword('')
+    setAuthModal({ visible: true, role })
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', justifyContent: 'center', alignItems: 'center', background: '#f0f2f5' }}>
       <Title level={2} style={{ marginBottom: 48 }}>🎓 Automatic Exam Seating System</Title>
       <Space size="large" wrap style={{ justifyContent: 'center' }}>
         <Card
           hoverable
-          onClick={() => navigate('/admin')}
+          onClick={() => showModal('admin')}
           style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
         >
           <DashboardOutlined style={{ fontSize: 64, color: '#1890ff' }} />
@@ -893,7 +925,7 @@ function LandingPage() {
         </Card>
         <Card
           hoverable
-          onClick={() => navigate('/teacher-portal')}
+          onClick={() => showModal('teacher')}
           style={{ width: 320, height: 250, textAlign: 'center', borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}
         >
           <IdcardOutlined style={{ fontSize: 64, color: '#fa8c16' }} />
@@ -901,6 +933,33 @@ function LandingPage() {
           <Text type="secondary">View your invigilation duty and allocated classroom.</Text>
         </Card>
       </Space>
+
+      <Modal
+        title={authModal.role === 'admin' ? 'Admin Login' : 'Teacher Login'}
+        open={authModal.visible}
+        onOk={handleLogin}
+        onCancel={() => setAuthModal({ visible: false, role: null })}
+        okText="Login"
+        destroyOnClose
+      >
+        <Space direction="vertical" style={{ width: '100%', marginTop: 16 }}>
+          <Input
+            size="large"
+            placeholder="Username"
+            prefix={<UserOutlined />}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+          />
+          <Input.Password
+            size="large"
+            placeholder="Password"
+            prefix={<LockOutlined />}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onPressEnter={handleLogin}
+          />
+        </Space>
+      </Modal>
     </div>
   )
 }
@@ -909,14 +968,38 @@ export default function App() {
   const navigate = useNavigate()
   const location = useLocation()
 
-  const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal' || location.pathname === '/teacher-portal'
+  const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal'
+
+  // Teacher portal authentication check
+  if (location.pathname === '/teacher-portal') {
+    if (sessionStorage.getItem('teacherAuth') !== 'true') {
+      return (
+        <div style={{ textAlign: 'center', marginTop: '20vh' }}>
+          <Alert message="Unauthorized" description="Please login from the home page." type="error" showIcon style={{ display: 'inline-block', textAlign: 'left' }} />
+          <br /><br />
+          <Button type="primary" onClick={() => navigate('/')}>Go to Home</Button>
+        </div>
+      )
+    }
+    return <TeacherPortal />
+  }
+
+  // Admin authentication check
+  if (!isPublicPage && sessionStorage.getItem('adminAuth') !== 'true') {
+    return (
+      <div style={{ textAlign: 'center', marginTop: '20vh' }}>
+        <Alert message="Unauthorized" description="Please login from the home page." type="error" showIcon style={{ display: 'inline-block', textAlign: 'left' }} />
+        <br /><br />
+        <Button type="primary" onClick={() => navigate('/')}>Go to Home</Button>
+      </div>
+    )
+  }
 
   if (isPublicPage) {
     return (
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/student-portal" element={<StudentPortal />} />
-        <Route path="/teacher-portal" element={<TeacherPortal />} />
       </Routes>
     )
   }
@@ -955,14 +1038,26 @@ export default function App() {
           <Title level={4} style={{ margin: 0, color: '#001529' }}>
             Automatic Exam Seating Arrangement System
           </Title>
-          <Button
-            type="dashed"
-            icon={<UserOutlined />}
-            onClick={() => navigate('/student-portal')}
-            style={{ fontWeight: 500 }}
-          >
-            Go to Student Portal
-          </Button>
+          <Space>
+            <Button
+              type="dashed"
+              icon={<UserOutlined />}
+              onClick={() => navigate('/student-portal')}
+              style={{ fontWeight: 500 }}
+            >
+              Go to Student Portal
+            </Button>
+            <Button 
+              type="primary" 
+              danger
+              onClick={() => {
+                sessionStorage.removeItem('adminAuth')
+                navigate('/')
+              }}
+            >
+              Logout
+            </Button>
+          </Space>
         </Header>
 
         <Content style={{
