@@ -10,7 +10,7 @@ import {
   DashboardOutlined, TeamOutlined, HomeOutlined, CalendarOutlined,
   AppstoreOutlined, FileTextOutlined, UploadOutlined, DeleteOutlined,
   PlusOutlined, FilePdfOutlined, FileExcelOutlined, ThunderboltOutlined,
-  SearchOutlined, LockOutlined
+  SearchOutlined, LockOutlined, EyeOutlined
 } from '@ant-design/icons'
 
 import Students from './pages/Students'
@@ -18,6 +18,7 @@ import Allocation from './pages/Allocation'
 import StudentPortal from './pages/StudentPortal'
 import TeacherPortal from './pages/TeacherPortal'
 import Teachers from './pages/Teachers'
+import AllocationViewer from './components/AllocationViewer'
 import { UserOutlined, IdcardOutlined } from '@ant-design/icons'
 
 // Axios base configuration
@@ -686,38 +687,36 @@ function Exams() {
 // 6. REPORTS PAGE
 // =====================================================================
 function Reports() {
-  const [exams, setExams] = useState([])
-  const [selectedSession, setSelectedSession] = useState(null)
-  const [reportMode, setReportMode] = useState(() => {
-    // Primary: read from localStorage (set by Allocation page dropdown)
-    const stored = localStorage.getItem('allocationMode')
-    return stored || null // null means we need to auto-detect
-  })
+  const navigate = useNavigate()
+  const [sessionsStatus, setSessionsStatus] = useState(null)
   const [downloading, setDownloading] = useState({ pdf: false, excel: false })
+  
+  // Modal Preview States
+  const [previewVisible, setPreviewVisible] = useState(false)
+  const [previewData, setPreviewData] = useState({ allocations: [], roomSeats: [], classrooms: [] })
+  const [loadingPreview, setLoadingPreview] = useState(false)
+  const [previewTitle, setPreviewTitle] = useState('')
+
+  const fetchStatus = () => {
+    API.get('/api/reports/sessions_status').then(res => {
+      if (res.data.success) {
+        setSessionsStatus(res.data.data)
+      }
+    })
+  }
 
   useEffect(() => {
-    API.get('/api/exams').then(res => setExams(res.data.data || []))
-    // Only auto-detect from backend if no explicit selection in localStorage
-    if (!localStorage.getItem('allocationMode')) {
-      API.get('/api/allocation/detect_mode').then(res => {
-        if (res.data.success) {
-          setReportMode(res.data.mode)
-        } else {
-          setReportMode('single')
-        }
-      }).catch(() => setReportMode('single'))
-    }
+    fetchStatus()
   }, [])
 
-  const handleDownload = async (type) => {
-    if (reportMode === 'single' && !selectedSession) return message.warning('Select a session first')
+  const handleDownload = async (type, sessionKey = null, isGlobal = false) => {
     setDownloading(prev => ({ ...prev, [type]: true }))
     try {
       let res;
       let ext = type === 'pdf' ? 'pdf' : 'xlsx'
       let filename = '';
 
-      if (reportMode === 'all') {
+      if (isGlobal) {
         if (type === 'excel') {
           res = await API.get('/api/reports/all_sessions/excel', { responseType: 'blob' })
           filename = 'global_seating_arrangement.xlsx'
@@ -726,7 +725,7 @@ function Reports() {
           filename = 'global_seating_arrangement.pdf'
         }
       } else {
-        const [date, session] = selectedSession.split('_')
+        const [date, session] = sessionKey.split('_')
         res = await API.get(
           `/api/reports/session/${type}`,
           {
@@ -752,104 +751,181 @@ function Reports() {
     }
   }
 
-  // Generate unique sessions lists from exams list
-  const uniqueSessions = []
-  const seenSessions = new Set()
-  exams.forEach(e => {
-    const key = `${e.date}_${e.session || 'MN'}`
-    if (!seenSessions.has(key)) {
-      seenSessions.add(key)
-      uniqueSessions.push({
-        key,
-        date: e.date,
-        session: e.session || 'MN',
-        label: `${e.date} (${e.session || 'MN'})`
-      })
-    }
-  })
-  uniqueSessions.sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date)
-    return b.session.localeCompare(a.session)
-  })
+  const handlePreview = async (sessionKey, isGlobal = false) => {
+    setPreviewTitle(isGlobal ? 'Global Seating Preview' : `Seating Preview - ${sessionKey.replace('_', ' ')}`);
+    setPreviewVisible(true);
+    setLoadingPreview(true);
+    try {
+      const classRes = await API.get('/api/classrooms');
+      const classrooms = classRes.data.data || [];
+      
+      let allocRes;
+      if (isGlobal) {
+        allocRes = await API.get('/api/allocation/global_pattern');
+      } else {
+        const [date, session] = sessionKey.split('_');
+        allocRes = await API.get('/api/allocation/session', { params: { date, session } });
+      }
 
-  if (reportMode === null) {
+      if (allocRes.data.success) {
+        setPreviewData({
+          allocations: allocRes.data.data || [],
+          roomSeats: allocRes.data.seats || [],
+          classrooms
+        });
+      } else {
+        setPreviewData({ allocations: [], roomSeats: [], classrooms });
+      }
+    } catch {
+      message.error('Failed to load preview');
+      setPreviewData({ allocations: [], roomSeats: [], classrooms: [] });
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
+
+  const handleClear = async (sessionKey, isGlobal = false) => {
+    try {
+      if (isGlobal) {
+        await Promise.all(sessionsStatus.global_sessions.map(sess => {
+          const [date, session] = sess.key.split('_');
+          return API.delete('/api/allocation/session', { params: { date, session } });
+        }));
+        message.success('Global allocations cleared');
+      } else {
+        const [date, session] = sessionKey.split('_');
+        await API.delete('/api/allocation/session', { params: { date, session } });
+        message.success('Session allocation cleared');
+      }
+      fetchStatus();
+    } catch {
+      message.error('Failed to clear allocation');
+    }
+  };
+
+  if (!sessionsStatus) {
     return (
       <div>
         <Title level={3}>Reports</Title>
-        <Spin tip="Detecting allocation mode..." size="large">
+        <Spin tip="Loading sessions status..." size="large">
           <div style={{ padding: 50 }} />
         </Spin>
       </div>
     )
   }
 
+  const { global_sessions, custom_sessions, unallocated_sessions } = sessionsStatus
+
   return (
     <div>
       <Title level={3}>Reports</Title>
 
-      {reportMode === 'all' && (
-        <Alert
-          message="Global allocation detected — Same seating for all exam days. Download your report below."
-          type="success"
-          showIcon
-          style={{ marginBottom: 16 }}
-        />
-      )}
+      <Card 
+        title="Session Allocations" 
+        style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}
+      >
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <thead>
+              <tr>
+                <th style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', background: '#fafafa' }}>Arrangement Type / Date</th>
+                <th style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', background: '#fafafa' }}>Status</th>
+                <th style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', background: '#fafafa' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {global_sessions.length > 0 && (
+                <tr>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <strong>Same for All Exams (Global)</strong>
+                    <div style={{ fontSize: '12px', color: '#8c8c8c', marginTop: 4 }}>
+                      Applies to: {global_sessions.map(s => `${s.date} (${s.session === 'MN' ? 'Morning' : 'Afternoon'})`).join(', ')}
+                    </div>
+                  </td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="green">Allocated (Global)</Tag></td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <Space>
+                      <Button type="default" icon={<EyeOutlined />} onClick={() => handlePreview(null, true)}>Preview</Button>
+                      <Button type="primary" danger icon={<FilePdfOutlined />} onClick={() => handleDownload('pdf', null, true)} loading={downloading.pdf}>PDF</Button>
+                      <Button type="primary" icon={<FileExcelOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a' }} onClick={() => handleDownload('excel', null, true)} loading={downloading.excel}>Excel</Button>
+                      <Popconfirm title="Clear global allocation?" onConfirm={() => handleClear(null, true)}>
+                        <Button danger icon={<DeleteOutlined />}>Clear</Button>
+                      </Popconfirm>
+                    </Space>
+                  </td>
+                </tr>
+              )}
+              
+              {custom_sessions.map(sess => (
+                <tr key={sess.key}>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <strong>{sess.date}</strong> ({sess.session === 'MN' ? 'Morning' : 'Afternoon'})
+                  </td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="blue">Allocated (Custom)</Tag></td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <Space>
+                      <Button type="default" icon={<EyeOutlined />} onClick={() => handlePreview(sess.key, false)}>Preview</Button>
+                      <Button type="primary" danger icon={<FilePdfOutlined />} onClick={() => handleDownload('pdf', sess.key, false)} loading={downloading.pdf}>PDF</Button>
+                      <Button type="primary" icon={<FileExcelOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a' }} onClick={() => handleDownload('excel', sess.key, false)} loading={downloading.excel}>Excel</Button>
+                      <Popconfirm title="Clear this allocation?" onConfirm={() => handleClear(sess.key, false)}>
+                        <Button danger icon={<DeleteOutlined />}>Clear</Button>
+                      </Popconfirm>
+                    </Space>
+                  </td>
+                </tr>
+              ))}
 
-      <Card title="Download Seating Report">
-        <Space direction="vertical" size="large" style={{ width: '100%' }}>
-          {reportMode === 'single' && (
-            <div>
-              <div style={{ marginBottom: 8 }}><b>Step 1:</b> Select an exam session</div>
-              <Select
-                placeholder="Select exam session"
-                style={{ width: 400 }}
-                onChange={setSelectedSession}
-                value={selectedSession}
-              >
-                {uniqueSessions.map(s => (
-                  <Select.Option key={s.key} value={s.key}>
-                    {s.label}
-                  </Select.Option>
-                ))}
-              </Select>
-            </div>
-          )}
+              {unallocated_sessions.map(sess => (
+                <tr key={sess.key}>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', color: '#bfbfbf' }}>
+                    <strong>{sess.date}</strong> ({sess.session === 'MN' ? 'Morning' : 'Afternoon'})
+                  </td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="default">Not Allocated</Tag></td>
+                  <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+                    <Space>
+                      <Button 
+                        type="primary" 
+                        icon={<AppstoreOutlined />} 
+                        onClick={() => {
+                          localStorage.setItem('allocationMode', 'single');
+                          navigate('/allocation');
+                        }}
+                      >
+                        Allocate Now
+                      </Button>
+                    </Space>
+                  </td>
+                </tr>
+              ))}
 
-          <div>
-            <div style={{ marginBottom: 8 }}>{reportMode === 'single' ? <><b>Step 2:</b> Download report</> : <b>Download report</b>}</div>
-            <Row gutter={16}>
-              <Col>
-                <Button
-                  type="primary"
-                  danger
-                  size="large"
-                  icon={<FilePdfOutlined />}
-                  loading={downloading.pdf}
-                  onClick={() => handleDownload('pdf')}
-                  disabled={reportMode === 'single' && !selectedSession}
-                  style={{ background: '#ff4d4f', borderColor: '#ff4d4f' }}
-                >
-                  Download PDF
-                </Button>
-              </Col>
-              <Col>
-                <Button
-                  type="primary"
-                  size="large"
-                  icon={<FileExcelOutlined />}
-                  loading={downloading.excel}
-                  onClick={() => handleDownload('excel')}
-                  disabled={reportMode === 'single' && !selectedSession}
-                  style={{ background: '#52c41a', borderColor: '#52c41a' }}
-                >
-                  Download Excel
-                </Button>
-              </Col>
-            </Row>
-          </div>
-        </Space>
+              {global_sessions.length === 0 && custom_sessions.length === 0 && unallocated_sessions.length === 0 && (
+                <tr>
+                  <td colSpan={3} style={{ textAlign: 'center', padding: 24, color: '#8c8c8c' }}>
+                    No exam sessions found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </Card>
+
+      <Modal
+        title={previewTitle}
+        open={previewVisible}
+        onCancel={() => setPreviewVisible(false)}
+        footer={null}
+        width={1000}
+        destroyOnClose
+      >
+        <Spin spinning={loadingPreview}>
+          <AllocationViewer 
+            classrooms={previewData.classrooms} 
+            roomSeats={previewData.roomSeats} 
+            allocations={previewData.allocations} 
+          />
+        </Spin>
+      </Modal>
     </div>
   )
 }
@@ -1039,14 +1115,6 @@ export default function App() {
             Automatic Exam Seating Arrangement System
           </Title>
           <Space>
-            <Button
-              type="dashed"
-              icon={<UserOutlined />}
-              onClick={() => navigate('/student-portal')}
-              style={{ fontWeight: 500 }}
-            >
-              Go to Student Portal
-            </Button>
             <Button 
               type="primary" 
               danger

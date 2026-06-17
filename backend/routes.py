@@ -1427,6 +1427,71 @@ def download_all_sessions_pdf():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@reports_bp.route('/api/reports/sessions_status', methods=['GET'])
+def get_sessions_status():
+    try:
+        # Get all distinct sessions from exams
+        all_exams = db.session.query(Exam.date, Exam.session).distinct().all()
+        
+        # Get all allocated sessions
+        allocated_exams = db.session.query(Exam.date, Exam.session).join(SeatingAllocation).distinct().all()
+        allocated_set = set((d, s or 'MN') for d, s in allocated_exams)
+        
+        from sqlalchemy import func
+        duplicates = db.session.query(
+            SeatingAllocation.usn,
+            SeatingAllocation.seat_id
+        ).group_by(
+            SeatingAllocation.usn,
+            SeatingAllocation.seat_id
+        ).having(
+            func.count(func.distinct(SeatingAllocation.exam_id)) > 1
+        ).all()
+        
+        global_sessions_set = set()
+        if duplicates:
+            duplicate_usns = [d.usn for d in duplicates]
+            if duplicate_usns:
+                global_exams = db.session.query(Exam.date, Exam.session).join(
+                    SeatingAllocation
+                ).filter(
+                    SeatingAllocation.usn.in_(duplicate_usns)
+                ).distinct().all()
+                global_sessions_set = set((d, s or 'MN') for d, s in global_exams)
+
+        data = {
+            "global_sessions": [],
+            "custom_sessions": [],
+            "unallocated_sessions": []
+        }
+        
+        for d, s in all_exams:
+            s_val = s or 'MN'
+            key = f"{d.strftime('%Y-%m-%d')}_{s_val}"
+            session_obj = {
+                "date": d.strftime('%Y-%m-%d'),
+                "session": s_val,
+                "key": key
+            }
+            if (d, s_val) in global_sessions_set:
+                data["global_sessions"].append(session_obj)
+            elif (d, s_val) in allocated_set:
+                data["custom_sessions"].append(session_obj)
+            else:
+                data["unallocated_sessions"].append(session_obj)
+                
+        data["global_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
+        data["custom_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
+        data["unallocated_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
+
+        return jsonify({
+            "success": True,
+            "data": data
+        })
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @allocation_bp.route('/api/allocation/all_sessions', methods=['GET'])
 def get_all_sessions():
     try:
