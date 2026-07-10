@@ -220,9 +220,76 @@ def delete_classroom(room_id):
         classroom = Classroom.query.get(room_id)
         if not classroom:
             return jsonify({"success": False, "error": "Classroom not found"}), 404
+            
+        # Manually clear dependent entries to prevent foreign key errors
+        seat_ids = [s.seat_id for s in Seat.query.filter_by(room_id=room_id).all()]
+        if seat_ids:
+            from models import SeatingAllocation, InvigilationDuty
+            SeatingAllocation.query.filter(SeatingAllocation.seat_id.in_(seat_ids)).delete(synchronize_session=False)
+        from models import InvigilationDuty
+        InvigilationDuty.query.filter_by(room_id=room_id).delete(synchronize_session=False)
+        db.session.flush()
+
         db.session.delete(classroom)
         db.session.commit()
         return jsonify({"success": True, "message": f"Classroom {room_id} deleted"})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['PUT'])
+def update_classroom(room_id):
+    try:
+        data = request.json
+        classroom = Classroom.query.get(room_id)
+        if not classroom:
+            return jsonify({"success": False, "error": "Classroom not found"}), 404
+            
+        if 'room_number' in data:
+            classroom.room_number = data['room_number']
+        
+        recreate_seats = False
+        if any(k in data for k in ['left_benches', 'middle_benches', 'right_benches', 'seats_per_bench']):
+            if 'left_benches' in data: classroom.left_benches = int(data['left_benches'])
+            if 'middle_benches' in data: classroom.middle_benches = int(data['middle_benches'])
+            if 'right_benches' in data: classroom.right_benches = int(data['right_benches'])
+            if 'seats_per_bench' in data: classroom.seats_per_bench = int(data['seats_per_bench'])
+            recreate_seats = True
+
+        total_benches = (classroom.left_benches or 0) + (classroom.middle_benches or 0) + (classroom.right_benches or 0)
+        classroom.total_benches = total_benches
+        classroom.capacity = total_benches * (classroom.seats_per_bench or 0)
+
+        if recreate_seats:
+            # Manually clear dependent entries to prevent foreign key errors
+            seat_ids = [s.seat_id for s in Seat.query.filter_by(room_id=classroom.room_id).all()]
+            if seat_ids:
+                from models import SeatingAllocation
+                SeatingAllocation.query.filter(SeatingAllocation.seat_id.in_(seat_ids)).delete(synchronize_session=False)
+            from models import InvigilationDuty
+            InvigilationDuty.query.filter_by(room_id=classroom.room_id).delete(synchronize_session=False)
+            db.session.flush()
+
+            # Delete existing seats
+            Seat.query.filter_by(room_id=classroom.room_id).delete()
+            db.session.flush()
+            # Create new seats
+            for bench_num in range(1, total_benches + 1):
+                for position in range(1, classroom.seats_per_bench + 1):
+                    seat = Seat(
+                        room_id       = classroom.room_id,
+                        bench_number  = bench_num,
+                        seat_position = position
+                    )
+                    db.session.add(seat)
+
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "message": f"Classroom {classroom.room_number} updated",
+            "classroom": classroom.to_dict()
+        })
     except Exception as e:
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
@@ -652,50 +719,86 @@ def generate_allocation():
                     student_details[s.usn] = (exam.id, exam.subject)
                     group_to_subject[group_key] = exam.subject
 
-            # Sort students in each group by USN
+            import hashlib
+            session_hash = int(hashlib.md5(f"{date_str}_{session}".encode()).hexdigest(), 16)
+
+            # Sort students in each group by USN, then rotate based on session hash
             for group_key in students_by_group:
                 students_by_group[group_key].sort(key=lambda s: s.usn)
+                if len(students_by_group[group_key]) > 0:
+                    shift = session_hash % len(students_by_group[group_key])
+                    students_by_group[group_key] = students_by_group[group_key][shift:] + students_by_group[group_key][:shift]
+
+            previous_block_last_group = None
+            previous_room_id = None
 
             while block_idx < len(available_blocks) and sum(len(lst) for lst in students_by_group.values()) > 0:
                 block = available_blocks[block_idx]
                 block_idx += 1
                 if not block: continue
                 
+                room_id = block[0][0].room_id if block[0] and block[0][0] else None
+                if room_id != previous_room_id:
+                    previous_block_last_group = None
+                
                 # Find the max seats per bench in this block
                 max_spb = max(len(bench) for bench in block)
                 
                 active_branches = [None] * max_spb
                 
-                def get_next_largest_group():
+                def get_next_largest_group(col_idx):
                     best_group = None
                     max_len = 0
+                    
+                    avoid_groups = []
+                    if col_idx > 0 and active_branches[col_idx - 1] is not None:
+                        avoid_groups.append(active_branches[col_idx - 1])
+                    if col_idx == 0 and previous_block_last_group is not None:
+                        avoid_groups.append(previous_block_last_group)
+                        
                     active_sems = set(g[0] for g in active_branches if g is not None)
                     active_subjects = set(group_to_subject[g] for g in active_branches if g is not None)
                     
-                    # First priority: DIFFERENT semester AND DIFFERENT subject
+                    avoid_sems = set(g[0] for g in avoid_groups)
+                    avoid_subjects = set(group_to_subject[g] for g in avoid_groups)
+                    
+                    # Priority 1: Different sem and subject from BOTH adjacent and current block
                     for g, st_list in students_by_group.items():
-                        if g not in active_branches and g[0] not in active_sems and group_to_subject[g] not in active_subjects and len(st_list) > max_len:
+                        if g not in active_branches and g[0] not in active_sems and group_to_subject[g] not in active_subjects and g[0] not in avoid_sems and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
                             max_len = len(st_list)
                             best_group = g
                             
-                    # Second priority: DIFFERENT subject (even if same semester)
+                    # Priority 2: DIFFERENT subject from all active + avoid adjacent
                     if best_group is None:
                         for g, st_list in students_by_group.items():
-                            if g not in active_branches and group_to_subject[g] not in active_subjects and len(st_list) > max_len:
+                            if g not in active_branches and group_to_subject[g] not in active_subjects and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
                                 max_len = len(st_list)
                                 best_group = g
                                 
-                    # Third priority: Fallback to anything if absolutely necessary (to avoid infinite loops or empty columns if no other choice)
+                    # Priority 3: Just avoid adjacent column's subject/semester
+                    if best_group is None:
+                        for g, st_list in students_by_group.items():
+                            if g[0] not in avoid_sems and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
+                                max_len = len(st_list)
+                                best_group = g
+                                
+                    # Priority 4: Fallback
                     if best_group is None:
                         for g, st_list in students_by_group.items():
                             if g not in active_branches and len(st_list) > max_len:
                                 max_len = len(st_list)
                                 best_group = g
                                 
+                    if best_group is None:
+                        for g, st_list in students_by_group.items():
+                            if len(st_list) > max_len:
+                                max_len = len(st_list)
+                                best_group = g
+                                
                     return best_group
 
                 for p in range(max_spb):
-                    active_branches[p] = get_next_largest_group()
+                    active_branches[p] = get_next_largest_group(p)
 
                 for bench in block:
                     for p in range(len(bench)):
@@ -708,7 +811,7 @@ def generate_allocation():
                         # (group is None, meaning no branch assigned to this column yet).
                         if group_to_use is None:
                             # Try to assign a new group to this empty column slot
-                            new_group = get_next_largest_group()
+                            new_group = get_next_largest_group(p)
                             if new_group:
                                 active_branches[p] = new_group
                                 group_to_use = new_group
@@ -721,16 +824,42 @@ def generate_allocation():
                                 seat_id=seat.seat_id,
                                 exam_id=exam_id
                             ))
+                            
+                previous_block_last_group = active_branches[-1] if max_spb > 0 else None
+                previous_room_id = room_id
                         # else: seat remains empty (strict column — branch exhausted)
 
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
 
+        # Check for rooms with less than 15 students
+        room_counts = defaultdict(int)
+        for alloc in allocations_to_save:
+            # Get the room_id from the seat using the available_blocks mapping or query
+            # Wait, alloc doesn't have room_id directly but we can map seat_id -> room_id
+            pass
+        
+        # We can map seat_id -> room_id from seat_map locally? We didn't save seat_map across rooms easily.
+        # Let's query db for the allocations we just saved to get room_ids.
+        # Actually it's easier: just group the allocations_to_save by room_id using Seat query.
+        seat_ids = [a.seat_id for a in allocations_to_save]
+        seats_assigned = Seat.query.filter(Seat.seat_id.in_(seat_ids)).all()
+        for s in seats_assigned:
+            room_counts[s.room_id] += 1
+            
+        low_count_rooms = [r for r, count in room_counts.items() if count < 15]
+        warning_msg = None
+        if low_count_rooms:
+            room_objs = Classroom.query.filter(Classroom.room_id.in_(low_count_rooms)).all()
+            r_nums = [r.room_number for r in room_objs]
+            warning_msg = f"Rooms {', '.join(r_nums)} have fewer than 15 students. Do you want to add extra benches to any of the classes?"
+
         return jsonify({
             "success": True,
-            "message": f"Seating arrangement generated for {len(allocations_to_save)} students using vertical column branch assignment.",
+            "message": f"Seating arrangement generated for {len(allocations_to_save)} students.",
             "allocated": len(allocations_to_save),
-            "conflicts": 0
+            "conflicts": 0,
+            "warning": warning_msg
         })
 
     except Exception as e:
@@ -1480,9 +1609,9 @@ def get_sessions_status():
             else:
                 data["unallocated_sessions"].append(session_obj)
                 
-        data["global_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
-        data["custom_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
-        data["unallocated_sessions"].sort(key=lambda x: (x['date'], x['session']), reverse=True)
+        data["global_sessions"].sort(key=lambda x: (x['date'], x['session']))
+        data["custom_sessions"].sort(key=lambda x: (x['date'], x['session']))
+        data["unallocated_sessions"].sort(key=lambda x: (x['date'], x['session']))
 
         return jsonify({
             "success": True,
@@ -1506,7 +1635,7 @@ def get_all_sessions():
             })
             
         # Sort by date descending, then session
-        data.sort(key=lambda x: (x['date'], x['session']), reverse=True)
+        data.sort(key=lambda x: (x['date'], x['session']))
         
         return jsonify({
             "success": True,

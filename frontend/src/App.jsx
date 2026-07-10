@@ -10,7 +10,7 @@ import {
   DashboardOutlined, TeamOutlined, HomeOutlined, CalendarOutlined,
   AppstoreOutlined, FileTextOutlined, UploadOutlined, DeleteOutlined,
   PlusOutlined, FilePdfOutlined, FileExcelOutlined, ThunderboltOutlined,
-  SearchOutlined, LockOutlined, EyeOutlined
+  SearchOutlined, LockOutlined, EyeOutlined, EditOutlined, UserOutlined, IdcardOutlined
 } from '@ant-design/icons'
 
 import Students from './pages/Students'
@@ -19,7 +19,6 @@ import StudentPortal from './pages/StudentPortal'
 import TeacherPortal from './pages/TeacherPortal'
 import Teachers from './pages/Teachers'
 import AllocationViewer from './components/AllocationViewer'
-import { UserOutlined, IdcardOutlined } from '@ant-design/icons'
 
 // Axios base configuration
 const API = axios.create({
@@ -126,6 +125,9 @@ function Classrooms() {
   const [loading, setLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [form] = Form.useForm()
+  const [editForm] = Form.useForm()
+  const [editingRoom, setEditingRoom] = useState(null)
+  const [editModalVisible, setEditModalVisible] = useState(false)
 
   const fetchClassrooms = async () => {
     setLoading(true)
@@ -171,6 +173,27 @@ function Classrooms() {
       fetchClassrooms()
     } catch {
       message.error('Delete failed')
+    }
+  }
+
+  const handleEditClick = (record) => {
+    setEditingRoom(record)
+    editForm.setFieldsValue(record)
+    setEditModalVisible(true)
+  }
+
+  const handleEditSubmit = async (values) => {
+    try {
+      const res = await API.put(`/api/classrooms/${editingRoom.room_id}`, values)
+      if (res.data.success) {
+        message.success('Classroom updated successfully')
+        setEditModalVisible(false)
+        fetchClassrooms()
+      } else {
+        message.error(res.data.error)
+      }
+    } catch (err) {
+      message.error('Failed to update classroom')
     }
   }
 
@@ -221,13 +244,16 @@ function Classrooms() {
       title: 'Action',
       key: 'action',
       render: (_, record) => (
-        <Popconfirm
-          title="Delete this classroom?"
-          onConfirm={() => handleDelete(record.room_id)}
-          okText="Yes" cancelText="No"
-        >
-          <Button danger icon={<DeleteOutlined />} size="small" />
-        </Popconfirm>
+        <Space>
+          <Button icon={<EditOutlined />} size="small" onClick={() => handleEditClick(record)} />
+          <Popconfirm
+            title="Delete this classroom?"
+            onConfirm={() => handleDelete(record.room_id)}
+            okText="Yes" cancelText="No"
+          >
+            <Button danger icon={<DeleteOutlined />} size="small" />
+          </Popconfirm>
+        </Space>
       )
     }
   ]
@@ -351,6 +377,51 @@ function Classrooms() {
           scroll={{ x: true }}
         />
       </Card>
+
+      <Modal
+        title="Edit Classroom"
+        open={editModalVisible}
+        onCancel={() => setEditModalVisible(false)}
+        footer={null}
+        destroyOnClose
+      >
+        <Form form={editForm} onFinish={handleEditSubmit} layout="vertical">
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item name="room_number" label="Room Number" rules={[{ required: true }]}>
+                <Input />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="seats_per_bench" label="Seats per Bench" rules={[{ required: true }]}>
+                <Select>
+                  <Select.Option value={2}>2</Select.Option>
+                  <Select.Option value={3}>3</Select.Option>
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
+            <Col span={8}>
+              <Form.Item name="left_benches" label="Left Benches" rules={[{ required: true }]}>
+                <InputNumber min={0} max={20} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="middle_benches" label="Middle Benches" rules={[{ required: true }]}>
+                <InputNumber min={0} max={20} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="right_benches" label="Right Benches" rules={[{ required: true }]}>
+                <InputNumber min={0} max={20} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Alert message="Changing the number of benches will clear previous allocations for this room." type="warning" showIcon style={{ marginBottom: 16 }} />
+          <Button type="primary" htmlType="submit" style={{ width: '100%' }}>Update Classroom</Button>
+        </Form>
+      </Modal>
     </div>
   )
 }
@@ -657,7 +728,13 @@ function Exams() {
           <Empty description="No exams found matching filters" />
         ) : (
           sortedDates.map(date => {
-            const dayExams = groupedExams[date].sort((a, b) => (a.session || 'MN').localeCompare(b.session || 'MN')).reverse()
+            const dayExams = groupedExams[date].sort((a, b) => {
+              const s1 = a.session || 'MN';
+              const s2 = b.session || 'MN';
+              if (s1 === 'MN' && s2 !== 'MN') return -1;
+              if (s1 !== 'MN' && s2 === 'MN') return 1;
+              return s1.localeCompare(s2);
+            });
             return (
               <div key={date} style={{ marginBottom: 24 }}>
                 <Title level={5} style={{ background: '#fafafa', padding: '12px 16px', margin: 0, borderTop: '1px solid #f0f0f0', borderLeft: '4px solid #1890ff' }}>

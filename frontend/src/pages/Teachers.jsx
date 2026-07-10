@@ -67,28 +67,17 @@ export default function Teachers() {
 
   const fetchSessions = async () => {
     try {
-      const res = await API.get('/api/exams');
-      const examsList = res.data.data || [];
-      const uniqueSessions = [];
-      const seen = new Set();
-      
-      examsList.forEach(e => {
-        if (!e.date) return;
-        const sessionVal = e.session || 'MN';
-        const key = `${e.date}_${sessionVal}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          uniqueSessions.push({
-            key,
-            date: e.date,
-            session: sessionVal,
-            label: `${e.date} - ${sessionVal === 'MN' ? 'Morning' : 'Afternoon'}`
-          });
-        }
-      });
+      const res = await API.get('/api/allocation/all_sessions');
+      const sessionsList = res.data.data || [];
+      const uniqueSessions = sessionsList.map(s => ({
+        key: s.key,
+        date: s.date,
+        session: s.session,
+        label: `${s.date} - ${s.session === 'MN' ? 'Morning' : 'Afternoon'}`
+      }));
       
       uniqueSessions.sort((a, b) => {
-        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
         // Sort MN before AN
         if (a.session === 'MN' && b.session !== 'MN') return -1;
         if (a.session !== 'MN' && b.session === 'MN') return 1;
@@ -100,7 +89,7 @@ export default function Teachers() {
         setSelectedSession(uniqueSessions[0].key);
       }
     } catch {
-      message.error('Failed to fetch exam sessions');
+      message.error('Failed to fetch allocated sessions');
     }
   };
 
@@ -257,31 +246,40 @@ export default function Teachers() {
     {
       title: 'Assigned Teacher / Invigilator',
       key: 'teacher',
-      render: (_, record) => (
-        <Select
-          showSearch
-          style={{ width: '100%' }}
-          value={record.teacher_id}
-          onChange={(val) => handleEditTeacher(record.id, val)}
-          filterOption={(input, option) => (option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
-          options={teachers.map(t => {
-            let init = t.email || '';
-            if (init.includes('@example.com')) {
-              init = init.split('@')[0].toUpperCase();
+      render: (_, record) => {
+        const assignedTeacherIdsInSession = duties
+          .filter(d => d.session_key === record.session_key && d.id !== record.id && d.teacher_id)
+          .map(d => d.teacher_id);
+          
+        return (
+          <Select
+            showSearch
+            style={{ width: '100%' }}
+            value={record.teacher_id}
+            onChange={(val) => handleEditTeacher(record.id, val)}
+            filterOption={(input, option) => (option?.label ?? '').toLowerCase().includes(input.toLowerCase())}
+            options={teachers
+              .filter(t => !assignedTeacherIdsInSession.includes(t.teacher_id))
+              .map(t => {
+                let init = t.email || '';
+                if (init.includes('@example.com')) {
+                  init = init.split('@')[0].toUpperCase();
+                }
+                return { value: t.teacher_id, label: `${t.name} (${init})` };
+              })
             }
-            return { value: t.teacher_id, label: `${t.name} (${init})` };
-          })}
-        />
-      ),
+          />
+        );
+      },
     }
   ];
 
   const teacherColumns = [
     {
       title: 'ID',
-      dataIndex: 'teacher_id',
-      key: 'teacher_id',
+      key: 'id',
       width: '10%',
+      render: (text, record, index) => index + 1,
     },
     {
       title: 'Name',

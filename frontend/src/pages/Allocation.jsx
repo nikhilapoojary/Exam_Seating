@@ -25,6 +25,9 @@ const Allocation = () => {
   const [errorModalContent, setErrorModalContent] = useState({ students: 0, available: 0 });
   const [otherError, setOtherError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  
+  const [warningModalVisible, setWarningModalVisible] = useState(false);
+  const [warningMessage, setWarningMessage] = useState('');
 
   const fetchExams = async () => {
     try {
@@ -122,8 +125,13 @@ const Allocation = () => {
         const [date, session] = selectedSession.split('_');
         const res = await API.post('/api/allocation/generate', { date, session, mix_sems: mixSems });
         if (res.data.success) {
-          setSuccessMsg(`✅ Seating generated successfully for ${res.data.allocated} students!`);
-          setTimeout(() => setSuccessMsg(''), 3000);
+          if (res.data.warning) {
+            setWarningMessage(res.data.warning);
+            setWarningModalVisible(true);
+          } else {
+            setSuccessMsg(`✅ Seating generated successfully for ${res.data.allocated} students!`);
+            setTimeout(() => setSuccessMsg(''), 3000);
+          }
           fetchAllocations(selectedSession);
           fetchAllSessions();
         } else {
@@ -132,9 +140,13 @@ const Allocation = () => {
       } else {
         const res = await API.post('/api/allocation/generate_all', { mix_sems: mixSems });
         if (res.data.success) {
-          setSuccessMsg(`✅ Global seating generated successfully! ${res.data.allocated} allocations made.`);
-          setTimeout(() => setSuccessMsg(''), 3000);
-          
+          if (res.data.warning) {
+            setWarningMessage(res.data.warning);
+            setWarningModalVisible(true);
+          } else {
+            setSuccessMsg(`✅ Global seating generated successfully! ${res.data.allocated} allocations made.`);
+            setTimeout(() => setSuccessMsg(''), 3000);
+          }
           fetchAllSessions();
           fetchGlobalPattern();
         } else {
@@ -268,8 +280,10 @@ const Allocation = () => {
     }
   });
   uniqueSessions.sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date);
-    return b.session.localeCompare(a.session);
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (a.session === 'MN' && b.session !== 'MN') return -1;
+    if (a.session !== 'MN' && b.session === 'MN') return 1;
+    return a.session.localeCompare(b.session);
   });
   // Filter out sessions that already have allocations
   const availableSessions = uniqueSessions.filter(s => !allocatedSessionKeys.has(s.key));
@@ -727,6 +741,33 @@ const Allocation = () => {
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        title={<span style={{ color: '#faad14', fontSize: 18, fontWeight: 'bold' }}>⚠️ Warning: Low Capacity Room</span>}
+        open={warningModalVisible}
+        onCancel={() => {
+            setWarningModalVisible(false);
+            setSuccessMsg(`✅ Seating generated successfully!`);
+            setTimeout(() => setSuccessMsg(''), 3000);
+        }}
+        footer={[
+          <Button key="cancel" size="large" onClick={() => {
+            setWarningModalVisible(false);
+            setSuccessMsg(`✅ Seating generated successfully!`);
+            setTimeout(() => setSuccessMsg(''), 3000);
+          }}>
+            No, Continue
+          </Button>,
+          <Button key="go" type="primary" size="large" onClick={() => {
+            setWarningModalVisible(false);
+            navigate('/classrooms');
+          }}>
+            Yes, Add Extra Benches
+          </Button>
+        ]}
+      >
+        <p style={{ fontSize: 15 }}>{warningMessage}</p>
       </Modal>
     </div>
   );
