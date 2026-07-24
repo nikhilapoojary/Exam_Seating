@@ -9,9 +9,7 @@ const { Dragger } = Upload;
 const API = axios.create({ baseURL: 'http://localhost:5000' });
 
 export default function Teachers() {
-  const [allocationMode, setAllocationMode] = useState('single');
   const [sessions, setSessions] = useState([]);
-  const [selectedSession, setSelectedSession] = useState(null);
   const [teachers, setTeachers] = useState([]);
   const [duties, setDuties] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -20,11 +18,7 @@ export default function Teachers() {
   const [selectedGroup, setSelectedGroup] = useState(null);
 
   const groupedDuties = React.useMemo(() => {
-    if (allocationMode !== 'all') return [];
     const groups = {};
-    sessions.forEach(s => {
-      groups[s.key] = { session_key: s.key, duties: [] };
-    });
     duties.forEach(duty => {
       const key = duty.session_key || 'Unknown';
       if (!groups[key]) {
@@ -33,7 +27,7 @@ export default function Teachers() {
       groups[key].duties.push(duty);
     });
     return Object.values(groups).sort((a, b) => a.session_key.localeCompare(b.session_key));
-  }, [duties, sessions, allocationMode]);
+  }, [duties]);
 
   const handleViewDuties = (group) => {
     setSelectedGroup(group);
@@ -41,20 +35,10 @@ export default function Teachers() {
   };
 
   useEffect(() => {
-    const mode = localStorage.getItem('allocationMode') || 'single';
-    setAllocationMode(mode);
     fetchTeachers();
     fetchSessions();
-    if (mode === 'all') {
-      fetchDuties('GLOBAL');
-    }
+    fetchDuties('GLOBAL');
   }, []);
-
-  useEffect(() => {
-    if (allocationMode === 'single' && selectedSession) {
-      fetchDuties(selectedSession);
-    }
-  }, [selectedSession, allocationMode]);
 
   const fetchTeachers = async () => {
     try {
@@ -85,9 +69,6 @@ export default function Teachers() {
       });
       
       setSessions(uniqueSessions);
-      if (uniqueSessions.length > 0 && !selectedSession) {
-        setSelectedSession(uniqueSessions[0].key);
-      }
     } catch {
       message.error('Failed to fetch allocated sessions');
     }
@@ -106,21 +87,15 @@ export default function Teachers() {
   };
 
   const handleGenerate = async () => {
-    const sessionKey = allocationMode === 'all' ? 'GLOBAL' : selectedSession;
-    if (allocationMode === 'single' && !sessionKey) {
-      message.warning('Please select a session first');
-      return;
-    }
-
     setGenerating(true);
     try {
       const res = await API.post('/api/invigilation/allocate', {
-        mode: allocationMode,
-        session_key: sessionKey
+        mode: 'all',
+        session_key: 'GLOBAL'
       });
       if (res.data.success) {
         message.success(res.data.message);
-        fetchDuties(sessionKey);
+        fetchDuties('GLOBAL');
       } else {
         message.error(res.data.error);
       }
@@ -140,11 +115,7 @@ export default function Teachers() {
       });
       if (res.data.success) {
         message.success(res.data.message);
-        if (allocationMode === 'all') {
-          fetchDuties('GLOBAL');
-        } else {
-          fetchDuties(selectedSession);
-        }
+        fetchDuties('GLOBAL');
       } else {
         message.error(res.data.error);
       }
@@ -160,8 +131,7 @@ export default function Teachers() {
       const res = await API.put(`/api/invigilation/${dutyId}`, { teacher_id: newTeacherId });
       if (res.data.success) {
         message.success('Invigilator updated manually');
-        const sessionKey = allocationMode === 'all' ? 'GLOBAL' : selectedSession;
-        fetchDuties(sessionKey);
+        fetchDuties('GLOBAL');
       }
     } catch {
       message.error('Failed to update invigilator');
@@ -173,11 +143,7 @@ export default function Teachers() {
       const res = await API.delete(`/api/invigilation/session/${sessionKey}`);
       if (res.data.success) {
         message.success(`Removed ${res.data.deleted_count} invigilation duties for session ${sessionKey.replace('_', ' ')}.`);
-        if (allocationMode === 'all') {
-          await fetchDuties('GLOBAL');
-        } else {
-          await fetchDuties(selectedSession);
-        }
+        await fetchDuties('GLOBAL');
       }
     } catch {
       message.error('Failed to remove invigilation duties for this session');
@@ -185,9 +151,9 @@ export default function Teachers() {
   };
 
   const handleDownloadPdf = () => {
-    const sessionKey = allocationMode === 'all' ? 'GLOBAL' : selectedSession;
-    if (!sessionKey || duties.length === 0) {
-      message.warning('No invigilation duties to download for this session.');
+    const sessionKey = 'GLOBAL';
+    if (duties.length === 0) {
+      message.warning('No invigilation duties to download.');
       return;
     }
     window.open(`http://localhost:5000/api/reports/invigilation/pdf?session_key=${sessionKey}`, '_blank');
@@ -199,8 +165,7 @@ export default function Teachers() {
       if (res.data.success) {
         message.success('Teacher deleted successfully');
         fetchTeachers();
-        const sessionKey = allocationMode === 'all' ? 'GLOBAL' : selectedSession;
-        if (sessionKey) fetchDuties(sessionKey);
+        fetchDuties('GLOBAL');
       }
     } catch {
       message.error('Failed to delete teacher');
@@ -229,18 +194,18 @@ export default function Teachers() {
   };
 
   const columns = [
-    ...(allocationMode === 'all' ? [{
+    {
       title: 'Session',
       dataIndex: 'session_key',
       key: 'session_key',
       width: '20%',
       render: (text) => text ? text.replace('_', ' - ') : 'Unknown'
-    }] : []),
+    },
     {
       title: 'Room Number',
       dataIndex: 'room_number',
       key: 'room_number',
-      width: allocationMode === 'all' ? '20%' : '30%',
+      width: '20%',
       render: (_, record) => record.room?.room_number || record.room_number || 'N/A'
     },
     {
@@ -342,26 +307,6 @@ export default function Teachers() {
       </Card>
 
       <Card title="2. Invigilation Allocation" style={{ marginBottom: 24 }}>
-        {allocationMode === 'all' ? (
-          <div style={{ marginBottom: 16 }}>
-            <Tag color="blue">All Sessions Mode</Tag>
-            <Text> Invigilators will be automatically allocated for all scheduled exam sessions.</Text>
-          </div>
-        ) : (
-          <div style={{ marginBottom: 16 }}>
-            <Text strong style={{ marginRight: 16 }}>Select Exam Session:</Text>
-            <Select
-              style={{ width: 300 }}
-              value={selectedSession}
-              onChange={setSelectedSession}
-              options={sessions.map(s => ({
-                value: s.key,
-                label: `${s.date} - ${s.session === 'MN' ? 'Morning' : 'Afternoon'}`
-              }))}
-            />
-          </div>
-        )}
-
         <Space style={{ marginBottom: 24 }} wrap>
           <Button 
             type="primary" 
@@ -378,29 +323,15 @@ export default function Teachers() {
           >
             Download PDF Report
           </Button>
-          {allocationMode === 'single' && (
-            <Popconfirm
-              title="Delete session allocation?"
-              description={`This will remove all allocated invigilators for session ${selectedSession?.replace('_', ' ')}.`}
-              onConfirm={() => handleDeleteSession(selectedSession)}
-              okText="Delete"
-              cancelText="Cancel"
-              okButtonProps={{ danger: true }}
-            >
-              <Button danger icon={<DeleteOutlined />} disabled={duties.length === 0}>
-                Delete Allocation
-              </Button>
-            </Popconfirm>
-          )}
         </Space>
 
-        {allocationMode === 'all' ? (
-          <Row gutter={[16, 16]}>
-            {groupedDuties.map(group => (
+        <Row gutter={[16, 16]}>
+          {groupedDuties.length > 0 ? (
+            groupedDuties.map(group => (
               <Col xs={24} sm={12} lg={8} key={group.session_key}>
                 <Card 
                   hoverable 
-                  actions={group.duties.length > 0 ? [
+                  actions={[
                     <Button type="link" onClick={() => handleViewDuties(group)}>
                       View Details
                     </Button>,
@@ -416,10 +347,6 @@ export default function Teachers() {
                         Delete
                       </Button>
                     </Popconfirm>
-                  ] : [
-                    <Button type="link" onClick={() => handleAllocateSingleSession(group.session_key)}>
-                      Allocate Invigilators
-                    </Button>
                   ]}
                 >
                   <Card.Meta
@@ -429,18 +356,15 @@ export default function Teachers() {
                   />
                 </Card>
               </Col>
-            ))}
-          </Row>
-        ) : (
-          <Table 
-            columns={columns} 
-            dataSource={duties} 
-            rowKey="id" 
-            loading={loading}
-            pagination={false}
-            bordered
-          />
-        )}
+            ))
+          ) : (
+            <Col span={24}>
+              <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                <Text type="secondary">No invigilators allocated yet.</Text>
+              </div>
+            </Col>
+          )}
+        </Row>
       </Card>
 
       <Drawer

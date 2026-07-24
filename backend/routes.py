@@ -258,8 +258,7 @@ def update_classroom(room_id):
             recreate_seats = True
 
         total_benches = (classroom.left_benches or 0) + (classroom.middle_benches or 0) + (classroom.right_benches or 0)
-        classroom.total_benches = total_benches
-        classroom.capacity = total_benches * (classroom.seats_per_bench or 0)
+
 
         if recreate_seats:
             # Manually clear dependent entries to prevent foreign key errors
@@ -523,6 +522,38 @@ def delete_exam(exam_id):
         db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
 
+@exams_bp.route('/api/exams/sem/<int:sem>', methods=['DELETE'])
+def delete_exams_by_sem(sem):
+    try:
+        branch = request.args.get('branch')
+        query = Exam.query.filter_by(sem=sem)
+        if branch and branch != 'ALL':
+            query = query.filter_by(branch=branch)
+            
+        exams = query.all()
+        if not exams:
+            return jsonify({"success": False, "error": f"No exams found for Sem {sem}" + (f" and Branch {branch}" if branch and branch != 'ALL' else "")}), 404
+            
+        exam_ids = [e.id for e in exams]
+        from models import SeatingAllocation
+        SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
+        
+        # We delete exams directly instead of using query.delete() since query.delete() doesn't cleanly handle complex filtered queries
+        deleted_count = len(exams)
+        for e in exams:
+            db.session.delete(e)
+            
+        db.session.commit()
+        
+        msg = f"Successfully deleted {deleted_count} exams for Sem {sem}"
+        if branch and branch != 'ALL':
+            msg += f" (Branch: {branch})"
+            
+        return jsonify({"success": True, "message": msg})
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
 
 # =====================================================================
 # ALLOCATION ROUTES
@@ -637,6 +668,8 @@ def generate_allocation():
         if total_needed == 0:
             return jsonify({"success": False, "error": "No students found for these exams."}), 404
 
+        unique_subjects = set(e.subject for e in exams)
+
         # Delete any existing seating allocations for this session's exams
         exam_ids = [e.id for e in exams]
         SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
@@ -719,18 +752,13 @@ def generate_allocation():
                     student_details[s.usn] = (exam.id, exam.subject)
                     group_to_subject[group_key] = exam.subject
 
-            import hashlib
-            session_hash = int(hashlib.md5(f"{date_str}_{session}".encode()).hexdigest(), 16)
-
-            # Sort students in each group by USN, then rotate based on session hash
+            # Sort students in each group by USN sequentially
             for group_key in students_by_group:
                 students_by_group[group_key].sort(key=lambda s: s.usn)
-                if len(students_by_group[group_key]) > 0:
-                    shift = session_hash % len(students_by_group[group_key])
-                    students_by_group[group_key] = students_by_group[group_key][shift:] + students_by_group[group_key][:shift]
 
             previous_block_last_group = None
             previous_room_id = None
+            room_pattern = None
 
             while block_idx < len(available_blocks) and sum(len(lst) for lst in students_by_group.values()) > 0:
                 block = available_blocks[block_idx]
@@ -740,57 +768,65 @@ def generate_allocation():
                 room_id = block[0][0].room_id if block[0] and block[0][0] else None
                 if room_id != previous_room_id:
                     previous_block_last_group = None
+                    room_pattern = None
                 
                 # Find the max seats per bench in this block
                 max_spb = max(len(bench) for bench in block)
                 
-                active_branches = [None] * max_spb
+                if room_pattern is None:
+                    active_branches = [None] * max_spb
+                else:
+                    active_branches = list(room_pattern)[:max_spb]
+                    while len(active_branches) < max_spb:
+                        active_branches.append(None)
                 
                 def get_next_largest_group(col_idx):
-                    best_group = None
-                    max_len = 0
-                    
-                    avoid_groups = []
-                    if col_idx > 0 and active_branches[col_idx - 1] is not None:
-                        avoid_groups.append(active_branches[col_idx - 1])
-                    if col_idx == 0 and previous_block_last_group is not None:
-                        avoid_groups.append(previous_block_last_group)
-                        
-                    active_sems = set(g[0] for g in active_branches if g is not None)
-                    active_subjects = set(group_to_subject[g] for g in active_branches if g is not None)
-                    
-                    avoid_sems = set(g[0] for g in avoid_groups)
-                    avoid_subjects = set(group_to_subject[g] for g in avoid_groups)
-                    
-                    # Priority 1: Different sem and subject from BOTH adjacent and current block
-                    for g, st_list in students_by_group.items():
-                        if g not in active_branches and g[0] not in active_sems and group_to_subject[g] not in active_subjects and g[0] not in avoid_sems and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
-                            max_len = len(st_list)
-                            best_group = g
+                    if max_spb == 3 and col_idx == 2:
+                        if active_branches[0] is not None and len(students_by_group[active_branches[0]]) > 0:
+                            return active_branches[0]
                             
-                    # Priority 2: DIFFERENT subject from all active + avoid adjacent
-                    if best_group is None:
-                        for g, st_list in students_by_group.items():
-                            if g not in active_branches and group_to_subject[g] not in active_subjects and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
+                    active_classes = set(g for g in active_branches if g is not None)
+                    active_subjects = set(group_to_subject[g] for g in active_classes)
+                    
+                    avoid_adjacent_classes = []
+                    if col_idx > 0 and active_branches[col_idx - 1] is not None:
+                        avoid_adjacent_classes.append(active_branches[col_idx - 1])
+                    if col_idx == 0 and previous_block_last_group is not None:
+                        avoid_adjacent_classes.append(previous_block_last_group)
+                        
+                    avoid_adjacent_subjects = set(group_to_subject[g] for g in avoid_adjacent_classes)
+
+                    valid_groups = {g: st_list for g, st_list in students_by_group.items() if len(st_list) > 0}
+                    if not valid_groups:
+                        return None
+                        
+                    # Priority: Different exam and different class
+                    available_groups = {g: st_list for g, st_list in valid_groups.items() if group_to_subject[g] not in active_subjects and g not in active_classes}
+                    
+                    if not available_groups:
+                        # Fallback 1: Allow same exam, but different class
+                        available_groups = {g: st_list for g, st_list in valid_groups.items() if g not in active_classes}
+                        
+                    if not available_groups:
+                        # Fallback 2: Allow same class
+                        available_groups = {g: st_list for g, st_list in valid_groups.items()}
+                        
+                    if not available_groups:
+                        return None
+                        
+                    best_group = None
+                    max_len = -1
+                    
+                    # Priority 1: Different exam and different class from adjacent block
+                    for g, st_list in available_groups.items():
+                        if group_to_subject[g] not in avoid_adjacent_subjects and g not in avoid_adjacent_classes:
+                            if len(st_list) > max_len:
                                 max_len = len(st_list)
                                 best_group = g
                                 
-                    # Priority 3: Just avoid adjacent column's subject/semester
+                    # Priority 2: Fallback (can be same exam/class as adjacent block, but still different from bench)
                     if best_group is None:
-                        for g, st_list in students_by_group.items():
-                            if g[0] not in avoid_sems and group_to_subject[g] not in avoid_subjects and len(st_list) > max_len:
-                                max_len = len(st_list)
-                                best_group = g
-                                
-                    # Priority 4: Fallback
-                    if best_group is None:
-                        for g, st_list in students_by_group.items():
-                            if g not in active_branches and len(st_list) > max_len:
-                                max_len = len(st_list)
-                                best_group = g
-                                
-                    if best_group is None:
-                        for g, st_list in students_by_group.items():
+                        for g, st_list in available_groups.items():
                             if len(st_list) > max_len:
                                 max_len = len(st_list)
                                 best_group = g
@@ -798,23 +834,18 @@ def generate_allocation():
                     return best_group
 
                 for p in range(max_spb):
-                    active_branches[p] = get_next_largest_group(p)
+                    if active_branches[p] is None:
+                        active_branches[p] = get_next_largest_group(p)
 
                 for bench in block:
                     for p in range(len(bench)):
                         seat = bench[p]
+                        
+                        if active_branches[p] is None or len(students_by_group[active_branches[p]]) == 0:
+                            active_branches[p] = None
+                            active_branches[p] = get_next_largest_group(p)
+                            
                         group_to_use = active_branches[p]
-
-                        # STRICT column assignment: if this group is exhausted,
-                        # leave this seat empty — do NOT spill to another group.
-                        # Only skip to next group if this column was never started
-                        # (group is None, meaning no branch assigned to this column yet).
-                        if group_to_use is None:
-                            # Try to assign a new group to this empty column slot
-                            new_group = get_next_largest_group(p)
-                            if new_group:
-                                active_branches[p] = new_group
-                                group_to_use = new_group
 
                         if group_to_use is not None and len(students_by_group[group_to_use]) > 0:
                             student = students_by_group[group_to_use].pop(0)
@@ -827,10 +858,12 @@ def generate_allocation():
                             
                 previous_block_last_group = active_branches[-1] if max_spb > 0 else None
                 previous_room_id = room_id
-                        # else: seat remains empty (strict column — branch exhausted)
+                room_pattern = list(active_branches)
 
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
+        
+        total_allocated = len(allocations_to_save)
 
         # Check for rooms with less than 15 students
         room_counts = defaultdict(int)
@@ -838,10 +871,6 @@ def generate_allocation():
             # Get the room_id from the seat using the available_blocks mapping or query
             # Wait, alloc doesn't have room_id directly but we can map seat_id -> room_id
             pass
-        
-        # We can map seat_id -> room_id from seat_map locally? We didn't save seat_map across rooms easily.
-        # Let's query db for the allocations we just saved to get room_ids.
-        # Actually it's easier: just group the allocations_to_save by room_id using Seat query.
         seat_ids = [a.seat_id for a in allocations_to_save]
         seats_assigned = Seat.query.filter(Seat.seat_id.in_(seat_ids)).all()
         for s in seats_assigned:
@@ -849,7 +878,10 @@ def generate_allocation():
             
         low_count_rooms = [r for r, count in room_counts.items() if count < 15]
         warning_msg = None
-        if low_count_rooms:
+        
+        if total_allocated < total_needed:
+            warning_msg = f"Only {total_allocated} out of {total_needed} students could be allocated. You need more rooms or more subjects to interleave properly without putting the same exam on the same bench."
+        elif low_count_rooms:
             room_objs = Classroom.query.filter(Classroom.room_id.in_(low_count_rooms)).all()
             r_nums = [r.room_number for r in room_objs]
             warning_msg = f"Rooms {', '.join(r_nums)} have fewer than 15 students. Do you want to add extra benches to any of the classes?"
@@ -1479,19 +1511,16 @@ def download_session_pdf():
 @reports_bp.route('/api/reports/all_sessions/excel', methods=['GET'])
 def download_all_sessions_excel():
     try:
-        from sqlalchemy import func
-        subquery = db.session.query(
-            SeatingAllocation.usn,
-            func.min(SeatingAllocation.allocation_id).label('min_id')
-        ).group_by(SeatingAllocation.usn).subquery()
+        global_keys = get_global_session_keys()
+        if not global_keys:
+            return jsonify({"success": False, "error": "No global allocations found in the system."}), 404
+            
+        target_date, target_session = global_keys[0]
         
-        allocations = SeatingAllocation.query.join(
-            subquery, 
-            db.and_(
-                SeatingAllocation.usn == subquery.c.usn,
-                SeatingAllocation.allocation_id == subquery.c.min_id
-            )
-        ).all()
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == target_date, Exam.session == target_session)\
+            .all()
 
         if not allocations:
             return jsonify({"success": False, "error": "No allocations found in the system."}), 404
@@ -1510,19 +1539,16 @@ def download_all_sessions_excel():
 @reports_bp.route('/api/reports/all_sessions/pdf', methods=['GET'])
 def download_all_sessions_pdf():
     try:
-        from sqlalchemy import func
-        subquery = db.session.query(
-            SeatingAllocation.usn,
-            func.min(SeatingAllocation.allocation_id).label('min_id')
-        ).group_by(SeatingAllocation.usn).subquery()
+        global_keys = get_global_session_keys()
+        if not global_keys:
+            return jsonify({"success": False, "error": "No global allocations found in the system."}), 404
+            
+        target_date, target_session = global_keys[0]
         
-        allocations = SeatingAllocation.query.join(
-            subquery, 
-            db.and_(
-                SeatingAllocation.usn == subquery.c.usn,
-                SeatingAllocation.allocation_id == subquery.c.min_id
-            )
-        ).all()
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == target_date, Exam.session == target_session)\
+            .all()
 
         if not allocations:
             return jsonify({"success": False, "error": "No allocations found in the system."}), 404
@@ -1556,6 +1582,31 @@ def download_all_sessions_pdf():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+def get_global_session_keys():
+    # Helper to find the largest group of sessions that share the exact same seating pattern
+    session_allocs = db.session.query(Exam.date, Exam.session, SeatingAllocation.usn, SeatingAllocation.seat_id).join(Exam).all()
+    
+    from collections import defaultdict
+    session_to_allocs = defaultdict(set)
+    for d, s, usn, seat_id in session_allocs:
+        session_to_allocs[(d, s or 'MN')].add((usn, seat_id))
+        
+    pattern_to_sessions = defaultdict(list)
+    for sess, allocs in session_to_allocs.items():
+        pattern_to_sessions[frozenset(allocs)].append(sess)
+        
+    if not pattern_to_sessions:
+        return []
+        
+    # Find the pattern with the most sessions (tie-breaker: size of allocation)
+    largest_pattern = max(pattern_to_sessions.keys(), key=lambda p: (len(pattern_to_sessions[p]), len(p)))
+    
+    # If the largest pattern only applies to 1 session, there is no global pattern
+    if len(pattern_to_sessions[largest_pattern]) <= 1:
+        return []
+        
+    return pattern_to_sessions[largest_pattern]
+
 @reports_bp.route('/api/reports/sessions_status', methods=['GET'])
 def get_sessions_status():
     try:
@@ -1566,27 +1617,8 @@ def get_sessions_status():
         allocated_exams = db.session.query(Exam.date, Exam.session).join(SeatingAllocation).distinct().all()
         allocated_set = set((d, s or 'MN') for d, s in allocated_exams)
         
-        from sqlalchemy import func
-        duplicates = db.session.query(
-            SeatingAllocation.usn,
-            SeatingAllocation.seat_id
-        ).group_by(
-            SeatingAllocation.usn,
-            SeatingAllocation.seat_id
-        ).having(
-            func.count(func.distinct(SeatingAllocation.exam_id)) > 1
-        ).all()
-        
-        global_sessions_set = set()
-        if duplicates:
-            duplicate_usns = [d.usn for d in duplicates]
-            if duplicate_usns:
-                global_exams = db.session.query(Exam.date, Exam.session).join(
-                    SeatingAllocation
-                ).filter(
-                    SeatingAllocation.usn.in_(duplicate_usns)
-                ).distinct().all()
-                global_sessions_set = set((d, s or 'MN') for d, s in global_exams)
+        global_sessions_list = get_global_session_keys()
+        global_sessions_set = set(global_sessions_list)
 
         data = {
             "global_sessions": [],
@@ -1648,19 +1680,16 @@ def get_all_sessions():
 @allocation_bp.route('/api/allocation/global_pattern', methods=['GET'])
 def get_global_pattern():
     try:
-        from sqlalchemy import func
-        subquery = db.session.query(
-            SeatingAllocation.usn,
-            func.min(SeatingAllocation.allocation_id).label('min_id')
-        ).group_by(SeatingAllocation.usn).subquery()
+        global_keys = get_global_session_keys()
+        if not global_keys:
+            return jsonify({"success": False, "error": "No global allocations found"}), 404
+            
+        target_date, target_session = global_keys[0]
         
-        allocations = SeatingAllocation.query.join(
-            subquery, 
-            db.and_(
-                SeatingAllocation.usn == subquery.c.usn,
-                SeatingAllocation.allocation_id == subquery.c.min_id
-            )
-        ).all()
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == target_date, Exam.session == target_session)\
+            .all()
 
         if not allocations:
             return jsonify({"success": False, "error": "No allocations found"}), 404
@@ -1784,7 +1813,11 @@ def generate_all_allocations():
             max_spb = max(len(bench) for bench in block)
             active_branches = [None] * max_spb
             
-            def get_next_largest_group():
+            def get_next_largest_group(col_idx):
+                if max_spb == 3 and col_idx == 2:
+                    if active_branches[0] is not None and len(students_by_group[active_branches[0]]) > 0:
+                        return active_branches[0]
+                        
                 best_group = None
                 max_len = 0
                 active_sems = set(g[0] for g in active_branches if g is not None)
@@ -1803,14 +1836,14 @@ def generate_all_allocations():
                 return best_group
 
             for p in range(max_spb):
-                active_branches[p] = get_next_largest_group()
+                active_branches[p] = get_next_largest_group(p)
 
             for bench in block:
                 for p in range(len(bench)):
                     seat = bench[p]
                     
                     if active_branches[p] is not None and len(students_by_group[active_branches[p]]) == 0:
-                        active_branches[p] = get_next_largest_group()
+                        active_branches[p] = get_next_largest_group(p)
                         
                     group_to_use = active_branches[p]
                     

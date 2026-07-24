@@ -19,7 +19,7 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
         .filter(a => a.room_id)
         .map(a => [a.room_id, a.room_number || `Room ${a.room_id}`])
     )
-  );
+  ).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
 
   const renderColumnGroup = (roomConfig, type, startBench, count) => {
     const benches = [];
@@ -47,7 +47,7 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
               const isHighlighted = searchUsn && usn && usn.toUpperCase().includes(searchUsn);
               const bgColor = usn ? getBranchColor(branch) : '#f5f5f5';
 
-              return (
+              const seatDiv = (
                 <div
                   key={seatPos}
                   style={{
@@ -77,6 +77,29 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
                   )}
                 </div>
               );
+
+              if (spb === 2 && idx === 0) {
+                return (
+                  <React.Fragment key={`group-${seatPos}`}>
+                    {seatDiv}
+                    <div style={{
+                      width: 90,
+                      height: 42,
+                      border: '1px dashed #e8e8e8',
+                      borderRadius: 6,
+                      backgroundColor: '#fafafa',
+                      color: '#d9d9d9',
+                      display: 'flex',
+                      justifyContent: 'center',
+                      alignItems: 'center'
+                    }}>
+                      <span style={{ fontSize: '12px' }}>—</span>
+                    </div>
+                  </React.Fragment>
+                );
+              }
+              
+              return seatDiv;
             })}
           </div>
         </div>

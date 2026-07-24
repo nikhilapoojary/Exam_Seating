@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Row, Col, Select, Button, message, Popconfirm, Tag, Spin, Empty, Alert, Tabs, Modal, Statistic, Input } from 'antd';
 import { ThunderboltOutlined, FilePdfOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 
 const API = axios.create({ baseURL: 'http://localhost:5000' });
 
 const Allocation = () => {
   const navigate = useNavigate();
-
+  const location = useLocation();
   const [exams, setExams] = useState([]);
   const [classrooms, setClassrooms] = useState([]);
   const [selectedSession, setSelectedSession] = useState(null);
@@ -54,6 +54,14 @@ const Allocation = () => {
     API.get('/api/classrooms').then(res => setClassrooms(res.data.data || []));
     fetchAllSessions();
   }, []);
+
+  useEffect(() => {
+    if (location.state && location.state.sessionKey) {
+      setAllocationMode('single');
+      setSelectedSession(location.state.sessionKey);
+      fetchAllocations(location.state.sessionKey);
+    }
+  }, [location.state]);
 
   useEffect(() => {
     if (allocationMode === 'all') {
@@ -315,7 +323,7 @@ const Allocation = () => {
         .filter(a => a.room_id)
         .map(a => [a.room_id, a.room_number || `Room ${a.room_id}`])
     )
-  );
+  ).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
 
   const renderColumnGroup = (roomConfig, type, startBench, count) => {
     const benches = [];
@@ -350,7 +358,7 @@ const Allocation = () => {
               );
               const seatId = seatObj?.seat_id;
 
-              return (
+              const seatDiv = (
                 <div
                   key={seatPos}
                   draggable={!!usn}
@@ -384,6 +392,29 @@ const Allocation = () => {
                   )}
                 </div>
               );
+
+              if (spb === 2 && idx === 0) {
+                return (
+                  <React.Fragment key={`group-${seatPos}`}>
+                    {seatDiv}
+                    <div style={{
+                      width: 90,
+                      height: 42,
+                      border: '1px dashed #e8e8e8',
+                      borderRadius: 6,
+                      backgroundColor: '#fafafa',
+                      color: '#d9d9d9',
+                      display: 'flex',
+                      justifyContent: 'center',
+                      alignItems: 'center'
+                    }}>
+                      <span style={{ fontSize: '12px' }}>—</span>
+                    </div>
+                  </React.Fragment>
+                );
+              }
+              
+              return seatDiv;
             })}
           </div>
         </div>
@@ -759,8 +790,13 @@ const Allocation = () => {
           }}>
             No, Continue
           </Button>,
-          <Button key="go" type="primary" size="large" onClick={() => {
+          <Button key="go" type="primary" size="large" onClick={async () => {
             setWarningModalVisible(false);
+            if (allocationMode === 'single') {
+              await handleDeleteSession(selectedSession);
+            } else {
+              await handleClearAll();
+            }
             navigate('/classrooms');
           }}>
             Yes, Add Extra Benches

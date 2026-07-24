@@ -99,41 +99,22 @@ def allocate_invigilation():
         if mode == 'single' and not session_key:
             return jsonify({"success": False, "error": "Session key required for single mode"}), 400
             
-        # 1. Determine which rooms are used
-        used_rooms = set()
-        
+        # 1. Determine which rooms are used PER session
+        session_rooms = defaultdict(set)
+        allocs = SeatingAllocation.query.all()
+        for a in allocs:
+            if a.exam and a.exam.date and a.exam.session and a.seat and a.seat.room_id:
+                s_key = f"{a.exam.date.strftime('%Y-%m-%d')}_{a.exam.session}"
+                session_rooms[s_key].add(a.seat.room_id)
+                
         if mode == 'all':
-            # Global mode: find rooms used by any allocation
-            allocs = SeatingAllocation.query.all()
-            for a in allocs:
-                if a.seat and a.seat.room_id:
-                    used_rooms.add(a.seat.room_id)
-            if not used_rooms:
+            if not session_rooms:
                 return jsonify({"success": False, "error": "No rooms are currently allocated for exams."}), 400
-                
-            # Find all unique sessions
-            exams = Exam.query.all()
-            target_sessions = set(f"{e.date.strftime('%Y-%m-%d')}_{e.session}" for e in exams if e.date and e.session)
-            if not target_sessions:
-                return jsonify({"success": False, "error": "No exams scheduled."}), 400
-
-                
+            target_sessions = list(session_rooms.keys())
         else:
-            # Single mode: find rooms used in this specific session
-            date_str, session_str = session_key.split('_')
-            exams_in_session = Exam.query.filter_by(date=date_str, session=session_str).all()
-            exam_ids = [e.id for e in exams_in_session]
-            if not exam_ids:
-                return jsonify({"success": False, "error": "No exams found for this session"}), 400
-                
-            allocs = SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).all()
-            for a in allocs:
-                if a.seat and a.seat.room_id:
-                    used_rooms.add(a.seat.room_id)
-            target_sessions = {session_key}
-            
-        if not used_rooms:
-            return jsonify({"success": False, "error": "No rooms are currently allocated for exams."}), 400
+            if session_key not in session_rooms:
+                return jsonify({"success": False, "error": "No seating allocations found for this session."}), 400
+            target_sessions = [session_key]
             
         # 2. Delete existing duties for target sessions
         for s_key in target_sessions:
@@ -157,10 +138,9 @@ def allocate_invigilation():
                 
         # 4. Assign one teacher per used room for each target session
         allocations = []
-        used_rooms_list = list(used_rooms)
         
         for s_key in target_sessions:
-            for room_id in used_rooms_list:
+            for room_id in session_rooms[s_key]:
                 # Pick teacher with minimum duties
                 best_teacher_id = min(duty_counts, key=duty_counts.get)
                 

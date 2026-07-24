@@ -446,6 +446,10 @@ function Exams() {
   const [filterSession, setFilterSession] = useState('All')
   const [filterDate, setFilterDate] = useState(null)
 
+  // Bulk delete
+  const [deleteSem, setDeleteSem] = useState(null)
+  const [deleteBranch, setDeleteBranch] = useState('ALL')
+
   const fetchExams = async () => {
     setLoading(true)
     try {
@@ -518,6 +522,23 @@ function Exams() {
       fetchExams()
     } catch {
       message.error('Delete failed')
+    }
+  }
+
+  const handleDeleteBySem = async () => {
+    if (!deleteSem) return;
+    try {
+      const res = await API.delete(`/api/exams/sem/${deleteSem}?branch=${deleteBranch}`)
+      if (res.data.success) {
+        message.success(res.data.message)
+        setDeleteSem(null)
+        setDeleteBranch('ALL')
+        fetchExams()
+      } else {
+        message.error(res.data.error)
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to delete exams by semester')
     }
   }
 
@@ -722,6 +743,36 @@ function Exams() {
           <Button onClick={() => { setFilterBranch('All'); setFilterSession('All'); setFilterDate(null); }}>
             Clear Filters
           </Button>
+          <Divider type="vertical" />
+          <Space>
+            <Select 
+              placeholder="Select Sem" 
+              style={{ width: 120 }} 
+              value={deleteSem} 
+              onChange={setDeleteSem}
+              allowClear
+            >
+              {[1, 2, 3, 4, 5, 6, 7, 8].map(s => <Select.Option key={s} value={s}>Sem {s}</Select.Option>)}
+            </Select>
+            <Select
+              placeholder="Select Branch"
+              style={{ width: 140 }}
+              value={deleteBranch}
+              onChange={setDeleteBranch}
+            >
+              <Select.Option value="ALL">All Branches</Select.Option>
+              {branches.map(b => <Select.Option key={b} value={b}>{b}</Select.Option>)}
+            </Select>
+            <Popconfirm
+              title={`Delete exams for Sem ${deleteSem}${deleteBranch !== 'ALL' ? ' and Branch ' + deleteBranch : ''}?`}
+              onConfirm={handleDeleteBySem}
+              okText="Yes"
+              cancelText="No"
+              disabled={!deleteSem}
+            >
+              <Button danger disabled={!deleteSem} icon={<DeleteOutlined />}>Delete</Button>
+            </Popconfirm>
+          </Space>
         </Space>
 
         {sortedDates.length === 0 ? (
@@ -965,7 +1016,7 @@ function Reports() {
                         icon={<AppstoreOutlined />} 
                         onClick={() => {
                           localStorage.setItem('allocationMode', 'single');
-                          navigate('/allocation');
+                          navigate('/allocation', { state: { sessionKey: sess.key } });
                         }}
                       >
                         Allocate Now
