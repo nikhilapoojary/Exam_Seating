@@ -634,6 +634,62 @@ def download_invigilation_word():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@invigilation_bp.route('/api/reports/invigilation/excel', methods=['GET'])
+def download_invigilation_excel():
+    try:
+        session_key = request.args.get('session_key', 'GLOBAL')
+        
+        if session_key == 'GLOBAL':
+            duties = InvigilationDuty.query.all()
+        else:
+            duties = InvigilationDuty.query.filter_by(session_key=session_key).all()
+        
+        if not duties:
+            return jsonify({"success": False, "error": "No invigilation duties found for this session."}), 404
+
+        import pandas as pd
+        import io
+        
+        data = []
+        for d in duties:
+            s_key = d.session_key or 'Unknown'
+            # Format session nicely
+            s_key_formatted = s_key.replace('_', ' - ') if s_key else 'Unknown'
+            
+            data.append({
+                "Session": s_key_formatted,
+                "Room Number": d.room.room_number if d.room else 'Unknown',
+                "Invigilator Name": d.teacher.name if d.teacher else 'Unknown',
+                "Invigilator Email": d.teacher.email if d.teacher else ''
+            })
+            
+        df = pd.DataFrame(data)
+        
+        # Sort by Session, then Room Number
+        if not df.empty:
+            df.sort_values(by=["Session", "Room Number"], inplace=True)
+            
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+            df.to_excel(writer, index=False, sheet_name='Invigilation Duties')
+            
+            worksheet = writer.sheets['Invigilation Duties']
+            for i, col in enumerate(df.columns):
+                column_width = max(df[col].astype(str).map(len).max(), len(col)) + 2
+                worksheet.column_dimensions[chr(65 + i)].width = column_width
+
+        buffer.seek(0)
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=f"Invigilation_Report_{session_key}.xlsx",
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # =====================================================================
 # TEACHER PORTAL — Lookup duties by initials
 # =====================================================================
