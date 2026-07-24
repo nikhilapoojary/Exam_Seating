@@ -218,75 +218,418 @@ def delete_invigilation_session(session_key):
 def download_invigilation_pdf():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')
+        
         if session_key == 'GLOBAL':
-            duties = InvigilationDuty.query.order_by(InvigilationDuty.session_key, InvigilationDuty.room_id).all()
+            duties = InvigilationDuty.query.all()
         else:
             duties = InvigilationDuty.query.filter_by(session_key=session_key).all()
         
         if not duties:
             return jsonify({"success": False, "error": "No invigilation duties found for this session."}), 404
+
+        import datetime
+        from collections import defaultdict
+        
+        fn_data = defaultdict(dict) # date -> {room: initials}
+        an_data = defaultdict(dict) # date -> {room: initials}
+        rooms_set = set()
+        teachers_map = {} # initials -> name
+        
+        for d in duties:
+            s_key = d.session_key or ''
+            parts = s_key.split('_', 1)
+            date_str = parts[0]
+            sess_str = parts[1] if len(parts) > 1 else 'Unknown'
             
+            try:
+                dt = datetime.datetime.strptime(date_str, '%Y-%m-%d')
+                formatted_date = dt.strftime('%d/%m/%Y, %A')
+                # Remove leading zero from day if present to simulate %-d
+                if formatted_date.startswith('0'):
+                    formatted_date = formatted_date[1:]
+            except:
+                formatted_date = date_str
+            
+            room_no = d.room.room_number if d.room else 'Unknown'
+            rooms_set.add(room_no)
+            
+            teacher_name = d.teacher.name if d.teacher else 'Unknown'
+            teacher_email = d.teacher.email if d.teacher else ''
+            
+            initials = 'UKN'
+            if teacher_email:
+                initials = teacher_email.split('@')[0].upper()
+            else:
+                initials = "".join([part[0].upper() for part in teacher_name.split() if part])[:3]
+                
+            teachers_map[initials] = teacher_name
+            
+            if sess_str == 'FN' or sess_str == 'MN':
+                fn_data[formatted_date][room_no] = initials
+            elif sess_str == 'AN':
+                an_data[formatted_date][room_no] = initials
+                
+        sorted_rooms = sorted(list(rooms_set))
+        
+        # Sort dates based on actual datetime instead of string
+        def sort_dates(date_keys):
+            parsed = []
+            for k in date_keys:
+                try:
+                    dt = datetime.datetime.strptime(k.split(',')[0], '%d/%m/%Y')
+                    parsed.append((dt, k))
+                except:
+                    parsed.append((datetime.datetime.max, k))
+            return [x[1] for x in sorted(parsed, key=lambda x: x[0])]
+
+        sorted_fn_dates = sort_dates(list(fn_data.keys()))
+        sorted_an_dates = sort_dates(list(an_data.keys()))
+
         buffer = io.BytesIO()
-        doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=30, leftMargin=30, topMargin=30, bottomMargin=30)
+        doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=30, leftMargin=30, topMargin=25, bottomMargin=25)
         elements = []
         
         styles = getSampleStyleSheet()
-        title_style = styles['Heading1']
-        title_style.alignment = 1 # Center
         
-        title_text = f"Invigilation Duty Report - {session_key.replace('_', ' ')}" if session_key != 'GLOBAL' else "Invigilation Duty Report - All Sessions"
-        elements.append(Paragraph(title_text, title_style))
-        elements.append(Spacer(1, 20))
+        center_style = ParagraphStyle(name='Center', alignment=1, fontSize=11, fontName='Helvetica-Bold')
+        elements.append(Paragraph("Department of Intelligent Computing & Business Systems", center_style))
+        elements.append(Paragraph("St Joseph Engineering College, Mangaluru-575028", center_style))
+        elements.append(Spacer(1, 10))
         
-        # Group duties by session
-        from collections import defaultdict
-        grouped_duties = defaultdict(list)
-        for d in duties:
-            s_key = d.session_key or 'Unknown'
-            grouped_duties[s_key].append(d)
+        # Fetch related exams for dynamic intro
+        exam_dates = list(set([d.session_key.split('_')[0] for d in duties if d.session_key and '_' in d.session_key]))
+        exam_sessions = list(set([d.session_key.split('_')[1] for d in duties if d.session_key and '_' in d.session_key]))
+        
+        right_style = ParagraphStyle(name='Right', alignment=2, fontSize=11, fontName='Helvetica')
+        elements.append(Paragraph(f"Date:{datetime.datetime.now().strftime('%d/%m/%Y')}", right_style))
+        elements.append(Spacer(1, 5))
+        
+        title_style = ParagraphStyle(name='Title', alignment=1, fontSize=14, fontName='Helvetica-Bold')
+        elements.append(Paragraph("Intradepartmental Communication", title_style))
+        elements.append(Spacer(1, 10))
+        
+        related_exams = Exam.query.filter(Exam.date.in_(exam_dates), Exam.session.in_(exam_sessions)).all()
+        
+        sems = sorted(list(set(str(e.sem) for e in related_exams if e.sem)))
+        branches = sorted(list(set(e.branch for e in related_exams if e.branch)))
+        
+        sem_str = " / ".join([f"{s}th Semester" for s in sems]) if sems else "Semester Unknown"
+        branch_str = ", ".join(branches) if branches else "Unknown Branches"
+        
+        intro_text = (f"The following are the invigilation duties for the Internal Test for {sem_str} {branch_str}. "
+                      "All Invigilators are requested to be present in the ICBS Meeting room 15 minutes before the commencement of the Test.")
+        justify_style = ParagraphStyle(name='Justify', alignment=4, fontSize=10, fontName='Helvetica')
+        elements.append(Paragraph(intro_text, justify_style))
+        elements.append(Spacer(1, 10))
+        
+        def generate_session_table(title, session_data, sorted_dates, sorted_rooms):
+            if not sorted_dates:
+                return None
             
-        for s_key in sorted(grouped_duties.keys()):
-            if session_key == 'GLOBAL':
-                elements.append(Paragraph(f"<b>Session: {s_key.replace('_', ' ')}</b>", styles['Heading3']))
+            table_data = []
+            row1 = ["Date and Time", title] + [""] * (len(sorted_rooms) - 1)
+            table_data.append(row1)
+            
+            row2 = [""] + sorted_rooms
+            table_data.append(row2)
+            
+            for date_str in sorted_dates:
+                row = [date_str]
+                for room in sorted_rooms:
+                    row.append(session_data[date_str].get(room, ""))
+                table_data.append(row)
+                
+            total_available_width = 480
+            col_width = (total_available_width - 120) / max(1, len(sorted_rooms))
+            
+            t = Table(table_data, colWidths=[120] + [col_width]*len(sorted_rooms))
+            t.setStyle(TableStyle([
+                ('SPAN', (1, 0), (-1, 0)),
+                ('SPAN', (0, 0), (0, 1)),
+                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('FONTNAME', (0, 0), (-1, 1), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 10),
+                ('GRID', (0, 0), (-1, -1), 1, colors.black),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            return t
+
+        if fn_data:
+            t = generate_session_table("Morning Session (9:30 am - 11:00 am)", fn_data, sorted_fn_dates, sorted_rooms)
+            if t:
+                elements.append(t)
                 elements.append(Spacer(1, 10))
                 
-            data = [['Sl No', 'Room Number', 'Teacher Name']]
-            
-            session_duties = sorted(grouped_duties[s_key], key=lambda d: d.room.room_number if d.room else '')
-            for idx, duty in enumerate(session_duties):
-                room_no = duty.room.room_number if duty.room else 'N/A'
-                teacher_name = duty.teacher.name if duty.teacher else 'N/A'
-                data.append([str(idx + 1), room_no, teacher_name])
-                
-            table = Table(data, colWidths=[50, 150, 300])
-            table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-                ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                ('FONTSIZE', (0, 0), (-1, 0), 12),
-                ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-                ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
-                ('GRID', (0, 0), (-1, -1), 1, colors.black),
-                ('FONTSIZE', (0, 1), (-1, -1), 10),
-                ('ALIGN', (1, 1), (-1, -1), 'LEFT'),
-                ('ALIGN', (0, 1), (0, -1), 'CENTER'),
-                ('ALIGN', (1, 1), (1, -1), 'CENTER'),
-            ]))
-            
-            elements.append(table)
-            elements.append(Spacer(1, 20))
-            
-        doc.build(elements)
+        if an_data:
+            t = generate_session_table("Afternoon Session (2:30 pm - 4:00 pm)", an_data, sorted_an_dates, sorted_rooms)
+            if t:
+                elements.append(t)
+                elements.append(Spacer(1, 10))
+
+        instructions_text = ("Invigilators are requested to be present in the classroom 10 minutes before the commencement of the test. "
+                             "They are also requested not to allow the students to enter the examination hall after 9.25 am for the forenoon session and "
+                             "after 2.25 pm for the afternoon session. No student is allowed to leave the examination hall before 30 minutes of "
+                             "commencing the test. Faculty are also requested to ensure that the students fill in the details on the cover page of "
+                             "the blue book and USN, on top of the question paper. The internal squad team will be visiting during the internal tests.<br/>"
+                             "Invigilators are requested to arrange the books according to the USN while returning. Also keep the books of "
+                             "absentees in its right place.")
+        elements.append(Paragraph(instructions_text, justify_style))
+        elements.append(Spacer(1, 10))
         
+        bold_left = ParagraphStyle(name='BoldLeft', alignment=0, fontSize=10, fontName='Helvetica-Bold')
+        elements.append(Paragraph("Staff Initials:", bold_left))
+        elements.append(Spacer(1, 5))
+        
+        staff_list = sorted([(k, v) for k, v in teachers_map.items()], key=lambda x: x[0])
+        staff_table_data = [["INIT", "NAME", "INIT", "NAME", "INIT", "NAME"]]
+        
+        for i in range(0, len(staff_list), 3):
+            row = []
+            for j in range(3):
+                if i + j < len(staff_list):
+                    row.extend([staff_list[i+j][0], staff_list[i+j][1]])
+                else:
+                    row.extend(["", ""])
+            staff_table_data.append(row)
+            
+        staff_t = Table(staff_table_data, colWidths=[40, 110, 40, 110, 40, 110])
+        staff_t.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 9),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        elements.append(staff_t)
+        elements.append(Spacer(1, 25))
+        
+        sig_data = [
+            ["Dr Vijetha U/ Ms Shruti Patil", "Dr Harivinod N"],
+            ["Internal-Test Coordinators", "HOD-ICBS"]
+        ]
+        sig_t = Table(sig_data, colWidths=[250, 250])
+        sig_t.setStyle(TableStyle([
+            ('ALIGN', (0, 0), (0, -1), 'LEFT'),
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
+            ('FONTNAME', (0, 0), (-1, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 10),
+        ]))
+        elements.append(sig_t)
+        
+        doc.build(elements)
         buffer.seek(0)
+        
         return send_file(
             buffer,
             as_attachment=True,
             download_name=f"Invigilation_Report_{session_key}.pdf",
             mimetype='application/pdf'
         )
+
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@invigilation_bp.route('/api/reports/invigilation/word', methods=['GET'])
+def download_invigilation_word():
+    try:
+        session_key = request.args.get('session_key', 'GLOBAL')
         
+        if session_key == 'GLOBAL':
+            duties = InvigilationDuty.query.all()
+        else:
+            duties = InvigilationDuty.query.filter_by(session_key=session_key).all()
+        
+        if not duties:
+            return jsonify({"success": False, "error": "No invigilation duties found for this session."}), 404
+
+        import datetime
+        from collections import defaultdict
+        import docx
+        from docx.shared import Pt, Inches
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        
+        fn_data = defaultdict(dict)
+        an_data = defaultdict(dict)
+        rooms_set = set()
+        teachers_map = {}
+        
+        for d in duties:
+            s_key = d.session_key or ''
+            parts = s_key.split('_', 1)
+            date_str = parts[0]
+            sess_str = parts[1] if len(parts) > 1 else 'Unknown'
+            
+            try:
+                dt = datetime.datetime.strptime(date_str, '%Y-%m-%d')
+                formatted_date = dt.strftime('%d/%m/%Y, %A')
+                if formatted_date.startswith('0'):
+                    formatted_date = formatted_date[1:]
+            except:
+                formatted_date = date_str
+            
+            room_no = d.room.room_number if d.room else 'Unknown'
+            rooms_set.add(room_no)
+            
+            teacher_name = d.teacher.name if d.teacher else 'Unknown'
+            teacher_email = d.teacher.email if d.teacher else ''
+            
+            initials = 'UKN'
+            if teacher_email:
+                initials = teacher_email.split('@')[0].upper()
+            else:
+                initials = "".join([part[0].upper() for part in teacher_name.split() if part])[:3]
+                
+            teachers_map[initials] = teacher_name
+            
+            if sess_str == 'FN' or sess_str == 'MN':
+                fn_data[formatted_date][room_no] = initials
+            elif sess_str == 'AN':
+                an_data[formatted_date][room_no] = initials
+                
+        sorted_rooms = sorted(list(rooms_set))
+        
+        def sort_dates(date_keys):
+            parsed = []
+            for k in date_keys:
+                try:
+                    dt = datetime.datetime.strptime(k.split(',')[0], '%d/%m/%Y')
+                    parsed.append((dt, k))
+                except:
+                    parsed.append((datetime.datetime.max, k))
+            return [x[1] for x in sorted(parsed, key=lambda x: x[0])]
+
+        sorted_fn_dates = sort_dates(list(fn_data.keys()))
+        sorted_an_dates = sort_dates(list(an_data.keys()))
+
+        doc = docx.Document()
+        
+        # Headers
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run("Department of Intelligent Computing & Business Systems\nSt Joseph Engineering College, Mangaluru-575028")
+        run.bold = True
+        run.font.size = Pt(11)
+
+        p_date = doc.add_paragraph()
+        p_date.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_date.add_run(f"Date: {datetime.datetime.now().strftime('%d/%m/%Y')}").font.size = Pt(11)
+
+        p_title = doc.add_paragraph()
+        p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run_title = p_title.add_run("Intradepartmental Communication")
+        run_title.bold = True
+        run_title.font.size = Pt(14)
+
+        # Related exams
+        exam_dates = list(set([d.session_key.split('_')[0] for d in duties if d.session_key and '_' in d.session_key]))
+        exam_sessions = list(set([d.session_key.split('_')[1] for d in duties if d.session_key and '_' in d.session_key]))
+        
+        related_exams = Exam.query.filter(Exam.date.in_(exam_dates), Exam.session.in_(exam_sessions)).all()
+        sems = sorted(list(set(str(e.sem) for e in related_exams if e.sem)))
+        branches = sorted(list(set(e.branch for e in related_exams if e.branch)))
+        
+        sem_str = " / ".join([f"{s}th Semester" for s in sems]) if sems else "Semester Unknown"
+        branch_str = ", ".join(branches) if branches else "Unknown Branches"
+        
+        intro_text = (f"The following are the invigilation duties for the Internal Test for {sem_str} {branch_str}. "
+                      "All Invigilators are requested to be present in the ICBS Meeting room 15 minutes before the commencement of the Test.")
+        
+        p_intro = doc.add_paragraph(intro_text)
+        p_intro.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        
+        def generate_session_table(title, session_data, sorted_dates, sorted_rooms):
+            if not sorted_dates:
+                return
+            
+            p_session = doc.add_paragraph()
+            p_session.add_run(title).bold = True
+            
+            table = doc.add_table(rows=2, cols=len(sorted_rooms) + 1)
+            table.style = 'Table Grid'
+            
+            hdr_cells = table.rows[0].cells
+            hdr_cells[0].text = "Date and Time"
+            for i, room in enumerate(sorted_rooms):
+                hdr_cells[i+1].text = room
+                
+            for date_str in sorted_dates:
+                row_cells = table.add_row().cells
+                row_cells[0].text = date_str
+                for i, room in enumerate(sorted_rooms):
+                    row_cells[i+1].text = session_data[date_str].get(room, "")
+            
+            doc.add_paragraph()
+
+        if fn_data:
+            generate_session_table("Morning Session (9:30 am - 11:00 am)", fn_data, sorted_fn_dates, sorted_rooms)
+                
+        if an_data:
+            generate_session_table("Afternoon Session (2:30 pm - 4:00 pm)", an_data, sorted_an_dates, sorted_rooms)
+
+        instructions_text = ("Invigilators are requested to be present in the classroom 10 minutes before the commencement of the test. "
+                             "They are also requested not to allow the students to enter the examination hall after 9.25 am for the forenoon session and "
+                             "after 2.25 pm for the afternoon session. No student is allowed to leave the examination hall before 30 minutes of "
+                             "commencing the test. Faculty are also requested to ensure that the students fill in the details on the cover page of "
+                             "the blue book and USN, on top of the question paper. The internal squad team will be visiting during the internal tests.\n"
+                             "Invigilators are requested to arrange the books according to the USN while returning. Also keep the books of "
+                             "absentees in its right place.")
+        p_inst = doc.add_paragraph(instructions_text)
+        p_inst.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+
+        p_staff = doc.add_paragraph()
+        p_staff.add_run("Staff Initials:").bold = True
+
+        staff_list = sorted([(k, v) for k, v in teachers_map.items()], key=lambda x: x[0])
+        staff_table = doc.add_table(rows=1, cols=6)
+        staff_table.style = 'Table Grid'
+        hdr_cells = staff_table.rows[0].cells
+        hdr_cells[0].text = "INIT"
+        hdr_cells[1].text = "NAME"
+        hdr_cells[2].text = "INIT"
+        hdr_cells[3].text = "NAME"
+        hdr_cells[4].text = "INIT"
+        hdr_cells[5].text = "NAME"
+
+        for i in range(0, len(staff_list), 3):
+            row_cells = staff_table.add_row().cells
+            for j in range(3):
+                if i + j < len(staff_list):
+                    row_cells[j*2].text = staff_list[i+j][0]
+                    row_cells[j*2+1].text = staff_list[i+j][1]
+                
+        doc.add_paragraph()
+        doc.add_paragraph()
+
+        sig_table = doc.add_table(rows=2, cols=2)
+        sig_table.cell(0,0).text = "Dr Vijetha U/ Ms Shruti Patil"
+        sig_table.cell(0,1).text = "Dr Harivinod N"
+        sig_table.cell(0,1).paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        sig_table.cell(1,0).text = "Internal-Test Coordinators"
+        sig_table.cell(1,1).text = "HOD-ICBS"
+        sig_table.cell(1,1).paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        
+        for row in sig_table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    for run in paragraph.runs:
+                        run.bold = True
+
+        buffer = io.BytesIO()
+        doc.save(buffer)
+        buffer.seek(0)
+        
+        return send_file(
+            buffer,
+            as_attachment=True,
+            download_name=f"Invigilation_Report_{session_key}.docx",
+            mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        )
+
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 

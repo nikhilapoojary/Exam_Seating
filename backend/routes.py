@@ -324,7 +324,7 @@ def add_exam():
             date       = datetime.strptime(data['date'], '%Y-%m-%d').date(),
             sem        = int(data['sem']),
             branch     = data['branch'],
-            session    = data.get('session', 'MN'),
+            session    = data.get('session', 'FN'),
             teacher_id = data.get('teacher_id', None)
         )
         db.session.add(exam)
@@ -469,7 +469,7 @@ def upload_timetable():
             fn_cell = row[1] if len(row) > 1 else None
             an_cell = row[2] if len(row) > 2 else None
             
-            # Process MN session
+            # Process FN session
             fn_subjects = parse_subjects_cell(fn_cell)
             for item in fn_subjects:
                 for branch in item['branches']:
@@ -478,7 +478,7 @@ def upload_timetable():
                         date=date_val,
                         sem=sem_val,
                         branch=branch,
-                        session='MN'
+                        session='FN'
                     )
                     db.session.add(exam)
                     inserted += 1
@@ -1589,7 +1589,7 @@ def get_global_session_keys():
     from collections import defaultdict
     session_to_allocs = defaultdict(set)
     for d, s, usn, seat_id in session_allocs:
-        session_to_allocs[(d, s or 'MN')].add((usn, seat_id))
+        session_to_allocs[(d, s or 'FN')].add((usn, seat_id))
         
     pattern_to_sessions = defaultdict(list)
     for sess, allocs in session_to_allocs.items():
@@ -1615,7 +1615,7 @@ def get_sessions_status():
         
         # Get all allocated sessions
         allocated_exams = db.session.query(Exam.date, Exam.session).join(SeatingAllocation).distinct().all()
-        allocated_set = set((d, s or 'MN') for d, s in allocated_exams)
+        allocated_set = set((d, s or 'FN') for d, s in allocated_exams)
         
         global_sessions_list = get_global_session_keys()
         global_sessions_set = set(global_sessions_list)
@@ -1627,7 +1627,7 @@ def get_sessions_status():
         }
         
         for d, s in all_exams:
-            s_val = s or 'MN'
+            s_val = s or 'FN'
             key = f"{d.strftime('%Y-%m-%d')}_{s_val}"
             session_obj = {
                 "date": d.strftime('%Y-%m-%d'),
@@ -1662,8 +1662,8 @@ def get_all_sessions():
         for d, s in allocated_exams:
             data.append({
                 'date': d.strftime('%Y-%m-%d'),
-                'session': s or 'MN',
-                'key': f"{d.strftime('%Y-%m-%d')}_{s or 'MN'}"
+                'session': s or 'FN',
+                'key': f"{d.strftime('%Y-%m-%d')}_{s or 'FN'}"
             })
             
         # Sort by date descending, then session
@@ -1976,7 +1976,7 @@ def get_student_seating(usn):
             seat_label = pos_label[0].upper() + str(relative_bench)
             
             # Format session
-            session_str = "Morning" if exam.session == 'MN' else "Afternoon" if exam.session == 'AN' else exam.session
+            session_str = "Morning" if exam.session == 'FN' else "Afternoon" if exam.session == 'AN' else exam.session
             
             # Format date
             date_str = exam.date.strftime('%d-%m-%Y') if exam.date else ''

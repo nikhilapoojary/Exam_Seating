@@ -1,0 +1,11 @@
+flask
+flask-cors
+flask-sqlalchemy
+pymysql
+cryptography
+pandas
+xlsxwriter
+openpyxl
+reportlab
+requests
+python-docx

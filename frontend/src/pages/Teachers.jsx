@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Upload, message, Button, Table, Select, Space, Typography, Tag, Popconfirm, Row, Col, Avatar, Drawer } from 'antd';
-import { InboxOutlined, FilePdfOutlined, SyncOutlined, CalendarOutlined, DeleteOutlined } from '@ant-design/icons';
+import { InboxOutlined, FilePdfOutlined, FileWordOutlined, SyncOutlined, CalendarOutlined, DeleteOutlined } from '@ant-design/icons';
 import axios from 'axios';
 
 const { Title, Text } = Typography;
@@ -156,7 +156,18 @@ export default function Teachers() {
       message.warning('No invigilation duties to download.');
       return;
     }
-    window.open(`http://localhost:5000/api/reports/invigilation/pdf?session_key=${sessionKey}`, '_blank');
+    const timestamp = Date.now();
+    window.open(`http://localhost:5000/api/reports/invigilation/pdf?session_key=${sessionKey}&t=${timestamp}`, '_blank');
+  };
+
+  const handleDownloadWord = () => {
+    const sessionKey = 'GLOBAL';
+    if (duties.length === 0) {
+      message.warning('No invigilation duties to download.');
+      return;
+    }
+    const timestamp = Date.now();
+    window.open(`http://localhost:5000/api/reports/invigilation/word?session_key=${sessionKey}&t=${timestamp}`, '_blank');
   };
 
   const handleDeleteTeacher = async (teacherId) => {
@@ -322,6 +333,13 @@ export default function Teachers() {
             disabled={duties.length === 0}
           >
             Download PDF Report
+          </Button>
+          <Button 
+            icon={<FileWordOutlined />} 
+            onClick={handleDownloadWord}
+            disabled={duties.length === 0}
+          >
+            Download Word Report
           </Button>
         </Space>
 
