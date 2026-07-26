@@ -128,6 +128,7 @@ function Classrooms() {
   const [editForm] = Form.useForm()
   const [editingRoom, setEditingRoom] = useState(null)
   const [editModalVisible, setEditModalVisible] = useState(false)
+  const [uploading, setUploading] = useState(false)
 
   const fetchClassrooms = async () => {
     setLoading(true)
@@ -142,6 +143,24 @@ function Classrooms() {
   }
 
   useEffect(() => { fetchClassrooms() }, [])
+  const handleUpload = async ({ file }) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    setUploading(true)
+    try {
+      const res = await API.post('/api/classrooms/upload', formData)
+      if (res.data.success) {
+        message.success(res.data.message)
+        fetchClassrooms()
+      } else {
+        message.error(res.data.error)
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Upload failed')
+    } finally {
+      setUploading(false)
+    }
+  }
 
   const handleAdd = async (values) => {
     setSubmitting(true)
@@ -261,6 +280,28 @@ function Classrooms() {
   return (
     <div>
       <Title level={3}>Classrooms</Title>
+
+      <Card title="Upload Classrooms Excel" style={{ marginBottom: 16 }}>
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Alert
+            message="Excel Format:"
+            description={
+              <ul style={{ margin: 0, paddingLeft: 16 }}>
+                <li><b>room_number</b> — e.g. 3601</li>
+                <li><b>left_benches</b>, <b>middle_benches</b>, <b>right_benches</b> — numbers</li>
+                <li><b>seats_per_bench</b> — 2 or 3</li>
+              </ul>
+            }
+            type="info"
+            showIcon
+          />
+          <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
+            <Button icon={<UploadOutlined />} loading={uploading} type="primary">
+              {uploading ? 'Uploading...' : 'Upload Classrooms Excel'}
+            </Button>
+          </Upload>
+        </Space>
+      </Card>
 
       <Card
         title="Add New Classroom"
@@ -745,10 +786,10 @@ function Exams() {
           </Button>
           <Divider type="vertical" />
           <Space>
-            <Select 
-              placeholder="Select Sem" 
-              style={{ width: 120 }} 
-              value={deleteSem} 
+            <Select
+              placeholder="Select Sem"
+              style={{ width: 120 }}
+              value={deleteSem}
               onChange={setDeleteSem}
               allowClear
             >
@@ -818,7 +859,7 @@ function Reports() {
   const navigate = useNavigate()
   const [sessionsStatus, setSessionsStatus] = useState(null)
   const [downloading, setDownloading] = useState({ pdf: false, excel: false })
-  
+
   // Modal Preview States
   const [previewVisible, setPreviewVisible] = useState(false)
   const [previewData, setPreviewData] = useState({ allocations: [], roomSeats: [], classrooms: [] })
@@ -886,7 +927,7 @@ function Reports() {
     try {
       const classRes = await API.get('/api/classrooms');
       const classrooms = classRes.data.data || [];
-      
+
       let allocRes;
       if (isGlobal) {
         allocRes = await API.get('/api/allocation/global_pattern');
@@ -948,8 +989,8 @@ function Reports() {
     <div>
       <Title level={3}>Reports</Title>
 
-      <Card 
-        title="Session Allocations" 
+      <Card
+        title="Session Allocations"
         style={{ marginBottom: 24, boxShadow: '0 2px 6px rgba(0,0,0,0.04)' }}
       >
         <div style={{ overflowX: 'auto' }}>
@@ -983,7 +1024,7 @@ function Reports() {
                   </td>
                 </tr>
               )}
-              
+
               {custom_sessions.map(sess => (
                 <tr key={sess.key}>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
@@ -1011,9 +1052,9 @@ function Reports() {
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="default">Not Allocated</Tag></td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
                     <Space>
-                      <Button 
-                        type="primary" 
-                        icon={<AppstoreOutlined />} 
+                      <Button
+                        type="primary"
+                        icon={<AppstoreOutlined />}
                         onClick={() => {
                           localStorage.setItem('allocationMode', 'single');
                           navigate('/allocation', { state: { sessionKey: sess.key } });
@@ -1047,10 +1088,10 @@ function Reports() {
         destroyOnClose
       >
         <Spin spinning={loadingPreview}>
-          <AllocationViewer 
-            classrooms={previewData.classrooms} 
-            roomSeats={previewData.roomSeats} 
-            allocations={previewData.allocations} 
+          <AllocationViewer
+            classrooms={previewData.classrooms}
+            roomSeats={previewData.roomSeats}
+            allocations={previewData.allocations}
           />
         </Spin>
       </Modal>
@@ -1243,8 +1284,8 @@ export default function App() {
             Automatic Exam Seating Arrangement System
           </Title>
           <Space>
-            <Button 
-              type="primary" 
+            <Button
+              type="primary"
               danger
               onClick={() => {
                 sessionStorage.removeItem('adminAuth')

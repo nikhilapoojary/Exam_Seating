@@ -8,6 +8,8 @@ app.config.from_object(Config)
 CORS(app)
 db.init_app(app)
 
+with app.app_context():
+    db.create_all()
 from routes import students_bp, classrooms_bp, exams_bp, allocation_bp, reports_bp
 from routes_teacher import teachers_bp, invigilation_bp
 

@@ -160,6 +160,94 @@ def get_classrooms():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@classrooms_bp.route('/api/classrooms/upload', methods=['POST'])
+def upload_classrooms():
+    try:
+        if 'file' not in request.files:
+            return jsonify({"success": False, "error": "No file provided"}), 400
+
+        file = request.files['file']
+        if file.filename == '':
+            return jsonify({"success": False, "error": "No file selected"}), 400
+
+        if not file.filename.endswith('.xlsx'):
+            return jsonify({"success": False, "error": "Only .xlsx files are allowed"}), 400
+
+        df = pd.read_excel(file)
+        df.columns = df.columns.astype(str).str.lower().str.strip()
+
+        required_cols = ['room_number', 'left_benches', 'middle_benches', 'right_benches', 'seats_per_bench']
+        missing = [c for c in required_cols if c not in df.columns]
+        if missing:
+            return jsonify({
+                "success": False,
+                "error": f"Excel must contain columns: {', '.join(required_cols)}. Missing: {', '.join(missing)}"
+            }), 400
+
+        added_count = 0
+        skipped_rooms = []
+        existing_room_numbers = {c.room_number for c in Classroom.query.all()}
+
+        for _, row in df.iterrows():
+            room_number = str(row['room_number']).strip()
+            if not room_number or room_number == 'nan':
+                continue
+
+            if room_number in existing_room_numbers:
+                skipped_rooms.append(room_number)
+                continue
+
+            try:
+                left = int(row['left_benches'])
+                middle = int(row['middle_benches'])
+                right = int(row['right_benches'])
+                spb = int(row['seats_per_bench'])
+            except (ValueError, TypeError):
+                skipped_rooms.append(room_number)
+                continue
+
+            if spb not in [2, 3]:
+                skipped_rooms.append(room_number)
+                continue
+
+            total_benches = left + middle + right
+            if total_benches == 0:
+                skipped_rooms.append(room_number)
+                continue
+
+            classroom = Classroom(
+                room_number=room_number,
+                seats_per_bench=spb,
+                left_benches=left,
+                middle_benches=middle,
+                right_benches=right
+            )
+            db.session.add(classroom)
+            db.session.flush()
+
+            for bench_num in range(1, total_benches + 1):
+                for position in range(1, spb + 1):
+                    db.session.add(Seat(
+                        room_id=classroom.room_id,
+                        bench_number=bench_num,
+                        seat_position=position
+                    ))
+
+            existing_room_numbers.add(room_number)
+            added_count += 1
+
+        db.session.commit()
+
+        message = f"{added_count} classroom(s) added successfully!"
+        if skipped_rooms:
+            message += f" Skipped {len(skipped_rooms)} room(s) (duplicate or invalid data): {', '.join(skipped_rooms)}"
+
+        return jsonify({"success": True, "message": message, "added": added_count})
+
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+        
 @classrooms_bp.route('/api/classrooms', methods=['POST'])
 def add_classroom():
     try:
