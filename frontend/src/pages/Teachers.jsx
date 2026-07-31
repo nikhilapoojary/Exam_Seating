@@ -57,7 +57,7 @@ export default function Teachers() {
         key: s.key,
         date: s.date,
         session: s.session,
-        label: `${s.date} - ${s.session === 'MN' ? 'Morning' : 'Afternoon'}`
+        label: `${s.date} - ${(s.session === 'MN' || s.session === 'FN') ? 'AM' : 'PM'}`
       }));
       
       uniqueSessions.sort((a, b) => {

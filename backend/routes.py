@@ -13,6 +13,7 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 # =====================================================================
 # Blueprints
 # =====================================================================
+from allocation_logic import compute_allocations
 students_bp = Blueprint('students', __name__)
 classrooms_bp = Blueprint('classrooms', __name__)
 exams_bp = Blueprint('exams', __name__)
@@ -764,211 +765,53 @@ def generate_allocation():
         db.session.commit()
 
         # Fetch available blocks across all classrooms
-        classrooms = Classroom.query.order_by(Classroom.room_number).all()
-        available_blocks = []
-
-        for room in classrooms:
-            seats = Seat.query.filter_by(room_id=room.room_id).all()
-            seat_map = {(s.bench_number, s.seat_position): s for s in seats}
-
-            L = room.left_benches or 0
-            M = room.middle_benches or 0
-            R = room.right_benches or 0
-            spb = room.seats_per_bench or 2
-            
-            # Left block
-            left_block = []
-            for b in range(1, L + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: left_block.append(bench_seats)
-            if left_block: available_blocks.append(left_block)
-
-            # Middle block
-            mid_block = []
-            for b in range(L + 1, L + M + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: mid_block.append(bench_seats)
-            if mid_block: available_blocks.append(mid_block)
-
-            # Right block
-            right_block = []
-            for b in range(L + M + 1, L + M + R + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: right_block.append(bench_seats)
-            if right_block: available_blocks.append(right_block)
-
-        # Check total capacity
-        total_available = sum(len(bench) for block in available_blocks for bench in block)
-        if total_needed > total_available:
+        from allocation_logic import compute_allocations
+        
+        students_by_group = defaultdict(list)
+        student_details = {} # usn -> (exam_id, subject)
+        group_to_subject = {}
+        
+        for exam in exams:
+            st_list = exam_to_students[exam.id]
+            for s in st_list:
+                group_key = (s.sem, s.branch)
+                students_by_group[group_key].append(s)
+                student_details[s.usn] = (exam.id, exam.subject)
+                group_to_subject[group_key] = exam.subject
+        
+        success, message, allocations_to_save, _ = compute_allocations(
+            students_by_group, student_details, group_to_subject, session, mix_sems
+        )
+        
+        if not success:
             return jsonify({
                 "success": False,
-                "error": f"Not enough seats! Students: {total_needed}, Available: {total_available}"
+                "error": message
             }), 400
-
-        allocations_to_save = []
-        block_idx = 0
-        
-        # Group exams by semester
-        sems = sorted(list(set(e.sem for e in exams if e.sem is not None)))
-        
-        if mix_sems:
-            # Process all exams together
-            process_groups = [(None, exams)]
-        else:
-            # Process each semester separately
-            process_groups = [(sem, [e for e in exams if e.sem == sem]) for sem in sems]
             
-        for sem_key, group_exams in process_groups:
-            students_by_group = defaultdict(list)
-            student_details = {} # usn -> (exam_id, subject)
-            group_to_subject = {}
-            
-            for exam in group_exams:
-                st_list = exam_to_students[exam.id]
-                for s in st_list:
-                    group_key = (s.sem, s.branch)
-                    students_by_group[group_key].append(s)
-                    student_details[s.usn] = (exam.id, exam.subject)
-                    group_to_subject[group_key] = exam.subject
-
-            # Sort students in each group by USN sequentially
-            for group_key in students_by_group:
-                students_by_group[group_key].sort(key=lambda s: s.usn)
-
-            previous_block_last_group = None
-            previous_room_id = None
-            room_pattern = None
-
-            while block_idx < len(available_blocks) and sum(len(lst) for lst in students_by_group.values()) > 0:
-                block = available_blocks[block_idx]
-                block_idx += 1
-                if not block: continue
-                
-                room_id = block[0][0].room_id if block[0] and block[0][0] else None
-                if room_id != previous_room_id:
-                    previous_block_last_group = None
-                    room_pattern = None
-                
-                # Find the max seats per bench in this block
-                max_spb = max(len(bench) for bench in block)
-                
-                if room_pattern is None:
-                    active_branches = [None] * max_spb
-                else:
-                    active_branches = list(room_pattern)[:max_spb]
-                    while len(active_branches) < max_spb:
-                        active_branches.append(None)
-                
-                def get_next_largest_group(col_idx):
-                    if max_spb == 3 and col_idx == 2:
-                        if active_branches[0] is not None and len(students_by_group[active_branches[0]]) > 0:
-                            return active_branches[0]
-                            
-                    active_classes = set(g for g in active_branches if g is not None)
-                    active_subjects = set(group_to_subject[g] for g in active_classes)
-                    
-                    avoid_adjacent_classes = []
-                    if col_idx > 0 and active_branches[col_idx - 1] is not None:
-                        avoid_adjacent_classes.append(active_branches[col_idx - 1])
-                    if col_idx == 0 and previous_block_last_group is not None:
-                        avoid_adjacent_classes.append(previous_block_last_group)
-                        
-                    avoid_adjacent_subjects = set(group_to_subject[g] for g in avoid_adjacent_classes)
-
-                    valid_groups = {g: st_list for g, st_list in students_by_group.items() if len(st_list) > 0}
-                    if not valid_groups:
-                        return None
-                        
-                    # Priority: Different exam and different class
-                    available_groups = {g: st_list for g, st_list in valid_groups.items() if group_to_subject[g] not in active_subjects and g not in active_classes}
-                    
-                    if not available_groups:
-                        # Fallback 1: Allow same exam, but different class
-                        available_groups = {g: st_list for g, st_list in valid_groups.items() if g not in active_classes}
-                        
-                    if not available_groups:
-                        # Fallback 2: Allow same class
-                        available_groups = {g: st_list for g, st_list in valid_groups.items()}
-                        
-                    if not available_groups:
-                        return None
-                        
-                    best_group = None
-                    max_len = -1
-                    
-                    # Priority 1: Different exam and different class from adjacent block
-                    for g, st_list in available_groups.items():
-                        if group_to_subject[g] not in avoid_adjacent_subjects and g not in avoid_adjacent_classes:
-                            if len(st_list) > max_len:
-                                max_len = len(st_list)
-                                best_group = g
-                                
-                    # Priority 2: Fallback (can be same exam/class as adjacent block, but still different from bench)
-                    if best_group is None:
-                        for g, st_list in available_groups.items():
-                            if len(st_list) > max_len:
-                                max_len = len(st_list)
-                                best_group = g
-                                
-                    return best_group
-
-                for p in range(max_spb):
-                    if active_branches[p] is None:
-                        active_branches[p] = get_next_largest_group(p)
-
-                for bench in block:
-                    for p in range(len(bench)):
-                        seat = bench[p]
-                        
-                        if active_branches[p] is None or len(students_by_group[active_branches[p]]) == 0:
-                            active_branches[p] = None
-                            active_branches[p] = get_next_largest_group(p)
-                            
-                        group_to_use = active_branches[p]
-
-                        if group_to_use is not None and len(students_by_group[group_to_use]) > 0:
-                            student = students_by_group[group_to_use].pop(0)
-                            exam_id, subject = student_details[student.usn]
-                            allocations_to_save.append(SeatingAllocation(
-                                usn=student.usn,
-                                seat_id=seat.seat_id,
-                                exam_id=exam_id
-                            ))
-                            
-                previous_block_last_group = active_branches[-1] if max_spb > 0 else None
-                previous_room_id = room_id
-                room_pattern = list(active_branches)
-
+        # Delete any existing seating allocations for this session's exams
+        exam_ids = [e.id for e in exams]
+        SeatingAllocation.query.filter(SeatingAllocation.exam_id.in_(exam_ids)).delete(synchronize_session=False)
+        
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
         
         total_allocated = len(allocations_to_save)
-
+        
         # Check for rooms with less than 15 students
         room_counts = defaultdict(int)
-        for alloc in allocations_to_save:
-            # Get the room_id from the seat using the available_blocks mapping or query
-            # Wait, alloc doesn't have room_id directly but we can map seat_id -> room_id
-            pass
         seat_ids = [a.seat_id for a in allocations_to_save]
-        seats_assigned = Seat.query.filter(Seat.seat_id.in_(seat_ids)).all()
-        for s in seats_assigned:
-            room_counts[s.room_id] += 1
-            
+        if seat_ids:
+            seats_assigned = Seat.query.filter(Seat.seat_id.in_(seat_ids)).all()
+            for s in seats_assigned:
+                room_counts[s.room_id] += 1
+                
         low_count_rooms = [r for r, count in room_counts.items() if count < 15]
         warning_msg = None
         
+        total_needed = sum(len(st_list) for st_list in exam_to_students.values())
         if total_allocated < total_needed:
-            warning_msg = f"Only {total_allocated} out of {total_needed} students could be allocated. You need more rooms or more subjects to interleave properly without putting the same exam on the same bench."
+            warning_msg = f"Only {total_allocated} out of {total_needed} students could be allocated. You need more rooms or more subjects."
         elif low_count_rooms:
             room_objs = Classroom.query.filter(Classroom.room_id.in_(low_count_rooms)).all()
             r_nums = [r.room_number for r in room_objs]
@@ -977,7 +820,7 @@ def generate_allocation():
         return jsonify({
             "success": True,
             "message": f"Seating arrangement generated for {len(allocations_to_save)} students.",
-            "allocated": len(allocations_to_save),
+            "allocated": total_allocated,
             "conflicts": 0,
             "warning": warning_msg
         })
@@ -1052,28 +895,36 @@ def move_allocation():
         if not allocation_id or not target_seat_id:
             return jsonify({"success": False, "error": "allocation_id and target_seat_id are required"}), 400
 
-        alloc = SeatingAllocation.query.get(allocation_id)
-        if not alloc:
+        source_alloc = SeatingAllocation.query.get(allocation_id)
+        if not source_alloc:
             return jsonify({"success": False, "error": "Allocation not found"}), 404
 
-        old_seat_id = alloc.seat_id
+        usn = source_alloc.usn
+        source_seat_id = source_alloc.seat_id
 
-        # Check if the target seat is already occupied
-        target_alloc = SeatingAllocation.query.filter_by(seat_id=target_seat_id).first()
+        # We find all allocations for this student that share this same seat
+        allocs_to_move = SeatingAllocation.query.filter_by(usn=usn, seat_id=source_seat_id).all()
+        
+        target_occupants = SeatingAllocation.query.filter_by(seat_id=target_seat_id).all()
 
-        if target_alloc and target_alloc.allocation_id != alloc.allocation_id:
-            # Swap seats using a temporary NULL to avoid unique constraint violation
-            # Step 1: move alloc to a temporary non-existent seat (-1) to free old_seat_id
-            alloc.seat_id = None
+        if target_occupants:
+            # Step 1: move source allocations to a temporary non-existent seat (None) to free source_seat_id
+            for a in allocs_to_move:
+                a.seat_id = None
             db.session.flush()
-            # Step 2: move target to old seat
-            target_alloc.seat_id = old_seat_id
+            
+            # Step 2: move target occupants to source seat
+            for o in target_occupants:
+                o.seat_id = source_seat_id
             db.session.flush()
-            # Step 3: move alloc to target seat
-            alloc.seat_id = target_seat_id
+            
+            # Step 3: move source allocations to target seat
+            for a in allocs_to_move:
+                a.seat_id = target_seat_id
         else:
             # Move to empty seat
-            alloc.seat_id = target_seat_id
+            for a in allocs_to_move:
+                a.seat_id = target_seat_id
 
         db.session.commit()
         return jsonify({
@@ -1831,124 +1682,31 @@ def generate_all_allocations():
         if not students:
             return jsonify({"success": False, "error": "No students found in the database."}), 400
             
-        # 2. Fetch all classrooms and blocks
-        classrooms = Classroom.query.order_by(Classroom.room_number).all()
-        available_blocks = []
-
-        for room in classrooms:
-            seats = Seat.query.filter_by(room_id=room.room_id).all()
-            seat_map = {(s.bench_number, s.seat_position): s for s in seats}
-
-            L = room.left_benches or 0
-            M = room.middle_benches or 0
-            R = room.right_benches or 0
-            spb = room.seats_per_bench or 2
-            
-            # Left block
-            left_block = []
-            for b in range(1, L + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: left_block.append(bench_seats)
-            if left_block: available_blocks.append(left_block)
-
-            # Middle block
-            mid_block = []
-            for b in range(L + 1, L + M + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: mid_block.append(bench_seats)
-            if mid_block: available_blocks.append(mid_block)
-
-            # Right block
-            right_block = []
-            for b in range(L + M + 1, L + M + R + 1):
-                bench_seats = []
-                for pos in range(1, spb + 1):
-                    seat = seat_map.get((b, pos))
-                    if seat: bench_seats.append(seat)
-                if bench_seats: right_block.append(bench_seats)
-            if right_block: available_blocks.append(right_block)
-            
-        total_available = sum(len(bench) for block in available_blocks for bench in block)
-        if len(students) > total_available:
-            return jsonify({
-                "success": False,
-                "error": f"Not enough seats! Students: {len(students)}, Available: {total_available}"
-            }), 400
-
-        # Group students
+        # 2. Group students for generate_all
         students_by_group = defaultdict(list)
+        student_details = {} # usn -> (dummy_exam_id, dummy_subject)
+        group_to_subject = defaultdict(set)
+        
         for s in students:
             group_key = (s.sem, s.branch)
             students_by_group[group_key].append(s)
+            student_details[s.usn] = (None, None) 
             
-        for group_key in students_by_group:
-            students_by_group[group_key].sort(key=lambda s: s.usn)
+        all_exams = Exam.query.all()
+        for exam in all_exams:
+            group_key = (exam.sem, exam.branch)
+            group_to_subject[group_key].add(f"{exam.date}_{exam.session}_{exam.subject}")
             
-        block_idx = 0
-        student_to_seat = {} # usn -> seat_id
+        from allocation_logic import compute_allocations
+        success, message, _, student_to_seat = compute_allocations(
+            students_by_group, student_details, group_to_subject, "GLOBAL", mix_sems
+        )
         
-        while block_idx < len(available_blocks) and sum(len(lst) for lst in students_by_group.values()) > 0:
-            block = available_blocks[block_idx]
-            block_idx += 1
-            if not block: continue
-            
-            max_spb = max(len(bench) for bench in block)
-            active_branches = [None] * max_spb
-            
-            def get_next_largest_group(col_idx):
-                if max_spb == 3 and col_idx == 2:
-                    if active_branches[0] is not None and len(students_by_group[active_branches[0]]) > 0:
-                        return active_branches[0]
-                        
-                best_group = None
-                max_len = 0
-                active_sems = set(g[0] for g in active_branches if g is not None)
-                
-                for g, st_list in students_by_group.items():
-                    if g not in active_branches and g[0] not in active_sems and len(st_list) > max_len:
-                        max_len = len(st_list)
-                        best_group = g
-                        
-                if best_group is None:
-                    for g, st_list in students_by_group.items():
-                        if g not in active_branches and len(st_list) > max_len:
-                            max_len = len(st_list)
-                            best_group = g
-                            
-                return best_group
-
-            for p in range(max_spb):
-                active_branches[p] = get_next_largest_group(p)
-
-            for bench in block:
-                for p in range(len(bench)):
-                    seat = bench[p]
-                    
-                    if active_branches[p] is not None and len(students_by_group[active_branches[p]]) == 0:
-                        active_branches[p] = get_next_largest_group(p)
-                        
-                    group_to_use = active_branches[p]
-                    
-                    if group_to_use is None or len(students_by_group[group_to_use]) == 0:
-                        fallback_group = None
-                        max_l = 0
-                        for g, st_list in students_by_group.items():
-                            if len(st_list) > max_l:
-                                max_l = len(st_list)
-                                fallback_group = g
-                        if fallback_group:
-                            active_branches[p] = fallback_group
-                            group_to_use = fallback_group
-
-                    if group_to_use is not None and len(students_by_group[group_to_use]) > 0:
-                        student = students_by_group[group_to_use].pop(0)
-                        student_to_seat[student.usn] = seat.seat_id
+        if not success:
+            return jsonify({
+                "success": False,
+                "error": message
+            }), 400
                         
         # 3. Clear all allocations
         SeatingAllocation.query.delete()
@@ -1956,9 +1714,7 @@ def generate_all_allocations():
         
         # 4. Map students to their exams
         allocations_to_save = []
-        exams = Exam.query.all()
-        for exam in exams:
-            # find students for this exam
+        for exam in all_exams:
             st_list = Student.query.filter_by(sem=exam.sem, branch=exam.branch).all()
             for s in st_list:
                 if s.usn in student_to_seat:
@@ -1971,10 +1727,26 @@ def generate_all_allocations():
         db.session.bulk_save_objects(allocations_to_save)
         db.session.commit()
         
+        room_counts = defaultdict(int)
+        seat_ids = list(set(student_to_seat.values()))
+        if seat_ids:
+            seats_assigned = Seat.query.filter(Seat.seat_id.in_(seat_ids)).all()
+            for s in seats_assigned:
+                room_counts[s.room_id] += 1
+                
+        low_count_rooms = [r for r, count in room_counts.items() if count < 15]
+        warning_msg = None
+        
+        if low_count_rooms:
+            room_objs = Classroom.query.filter(Classroom.room_id.in_(low_count_rooms)).all()
+            r_nums = [r.room_number for r in room_objs]
+            warning_msg = f"Rooms {', '.join(r_nums)} have fewer than 15 students. Do you want to add extra benches to any of the classes?"
+        
         return jsonify({
             "success": True,
             "message": f"Global seating generated successfully! {len(allocations_to_save)} allocations made.",
-            "allocated": len(allocations_to_save)
+            "allocated": len(allocations_to_save),
+            "warning": warning_msg
         })
 
     except Exception as e:

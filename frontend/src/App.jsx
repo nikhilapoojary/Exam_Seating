@@ -584,13 +584,14 @@ function Exams() {
   }
 
   const columns = [
-    { title: 'ID', dataIndex: 'id', key: 'id', width: 60 },
+    { title: 'ID', key: 'index', width: 60, render: (text, record, index) => index + 1 },
     { title: 'Subject', dataIndex: 'subject', key: 'subject' },
     {
       title: 'Session', dataIndex: 'session', key: 'session', width: 80,
       render: s => {
         const sess = s || 'MN'
-        return <Tag color={sess === 'MN' ? 'cyan' : 'orange'}>{sess}</Tag>
+        const displaySess = (sess === 'MN' || sess === 'FN') ? 'AM' : (sess === 'AN' ? 'PM' : sess)
+        return <Tag color={(sess === 'MN' || sess === 'FN') ? 'cyan' : 'orange'}>{displaySess}</Tag>
       }
     },
     {
@@ -711,8 +712,8 @@ function Exams() {
             <Col span={4}>
               <Form.Item name="session" label="Session" rules={[{ required: true, message: 'Select session' }]}>
                 <Select placeholder="Session">
-                  <Select.Option value="MN">MN (Morning)</Select.Option>
-                  <Select.Option value="AN">AN (Afternoon)</Select.Option>
+                  <Select.Option value="MN">AM (Morning)</Select.Option>
+                  <Select.Option value="AN">PM (Afternoon)</Select.Option>
                 </Select>
               </Form.Item>
             </Col>
@@ -770,8 +771,8 @@ function Exams() {
             style={{ width: 120 }}
             options={[
               { label: 'All Sessions', value: 'All' },
-              { label: 'MN (Morning)', value: 'MN' },
-              { label: 'AN (Afternoon)', value: 'AN' }
+              { label: 'AM (Morning)', value: 'MN' },
+              { label: 'PM (Afternoon)', value: 'AN' }
             ]}
           />
           <DatePicker
@@ -1008,7 +1009,7 @@ function Reports() {
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
                     <strong>Same for All Exams (Global)</strong>
                     <div style={{ fontSize: '12px', color: '#8c8c8c', marginTop: 4 }}>
-                      Applies to: {global_sessions.map(s => `${s.date} (${s.session === 'MN' ? 'Morning' : 'Afternoon'})`).join(', ')}
+                      Applies to: {global_sessions.map(s => `${s.date} (${(s.session === 'MN' || s.session === 'FN') ? 'AM' : 'PM'})`).join(', ')}
                     </div>
                   </td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="green">Allocated (Global)</Tag></td>
@@ -1028,7 +1029,7 @@ function Reports() {
               {custom_sessions.map(sess => (
                 <tr key={sess.key}>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
-                    <strong>{sess.date}</strong> ({sess.session === 'MN' ? 'Morning' : 'Afternoon'})
+                    <strong>{sess.date}</strong> ({(sess.session === 'MN' || sess.session === 'FN') ? 'AM' : 'PM'})
                   </td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="blue">Allocated (Custom)</Tag></td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
@@ -1047,7 +1048,7 @@ function Reports() {
               {unallocated_sessions.map(sess => (
                 <tr key={sess.key}>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0', color: '#bfbfbf' }}>
-                    <strong>{sess.date}</strong> ({sess.session === 'MN' ? 'Morning' : 'Afternoon'})
+                    <strong>{sess.date}</strong> ({(sess.session === 'MN' || sess.session === 'FN') ? 'AM' : 'PM'})
                   </td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="default">Not Allocated</Tag></td>
                   <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>

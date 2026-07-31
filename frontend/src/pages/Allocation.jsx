@@ -283,7 +283,7 @@ const Allocation = () => {
         key,
         date: e.date,
         session: e.session || 'MN',
-        label: `${e.date} (${e.session || 'MN'})`
+        label: `${e.date} (${(e.session === 'MN' || e.session === 'FN') ? 'AM' : 'PM'})`
       });
     }
   });
@@ -581,7 +581,7 @@ const Allocation = () => {
                   {allSessions.map(sess => (
                     <tr key={sess.key}>
                       <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>{sess.date}</td>
-                      <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>{sess.session === 'MN' ? 'Morning' : 'Afternoon'}</td>
+                      <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>{(sess.session === 'MN' || sess.session === 'FN') ? 'AM' : 'PM'}</td>
                       <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}><Tag color="green">Allocated</Tag></td>
                       <td style={{ padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
 
@@ -656,7 +656,7 @@ const Allocation = () => {
               <Statistic title="Session Date" value={selectedSession.split('_')[0]} />
             </Col>
             <Col xs={12} sm={6}>
-              <Statistic title="Session Time" value={selectedSession.split('_')[1] === 'MN' ? 'Morning (MN)' : 'Afternoon (AN)'} />
+              <Statistic title="Session Time" value={(selectedSession.split('_')[1] === 'MN' || selectedSession.split('_')[1] === 'FN') ? 'AM' : 'PM'} />
             </Col>
             <Col xs={12} sm={6}>
               <Statistic title="Allocated Students" value={allocations.length} />
