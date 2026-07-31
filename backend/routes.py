@@ -891,6 +891,7 @@ def move_allocation():
         data = request.get_json()
         allocation_id = data.get('allocation_id')
         target_seat_id = data.get('target_seat_id')
+        mode = data.get('mode', 'single')
 
         if not allocation_id or not target_seat_id:
             return jsonify({"success": False, "error": "allocation_id and target_seat_id are required"}), 400
@@ -902,10 +903,26 @@ def move_allocation():
         usn = source_alloc.usn
         source_seat_id = source_alloc.seat_id
 
-        # We find all allocations for this student that share this same seat
-        allocs_to_move = SeatingAllocation.query.filter_by(usn=usn, seat_id=source_seat_id).all()
-        
-        target_occupants = SeatingAllocation.query.filter_by(seat_id=target_seat_id).all()
+        if mode == 'all':
+            # We find all allocations for this student that share this same seat globally
+            allocs_to_move = SeatingAllocation.query.filter_by(usn=usn, seat_id=source_seat_id).all()
+            target_occupants = SeatingAllocation.query.filter_by(seat_id=target_seat_id).all()
+        else:
+            # We restrict to the current session's exams
+            exam = Exam.query.get(source_alloc.exam_id)
+            exams_in_session = Exam.query.filter_by(date=exam.date, session=exam.session).all()
+            exam_ids_in_session = [e.id for e in exams_in_session]
+
+            allocs_to_move = SeatingAllocation.query.filter(
+                SeatingAllocation.usn == usn,
+                SeatingAllocation.seat_id == source_seat_id,
+                SeatingAllocation.exam_id.in_(exam_ids_in_session)
+            ).all()
+            
+            target_occupants = SeatingAllocation.query.filter(
+                SeatingAllocation.seat_id == target_seat_id,
+                SeatingAllocation.exam_id.in_(exam_ids_in_session)
+            ).all()
 
         if target_occupants:
             # Step 1: move source allocations to a temporary non-existent seat (None) to free source_seat_id

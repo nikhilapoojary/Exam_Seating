@@ -194,11 +194,16 @@ const Allocation = () => {
     try {
       const res = await API.put('/api/allocation/move', {
         allocation_id: allocationId,
-        target_seat_id: targetSeatId
+        target_seat_id: targetSeatId,
+        mode: allocationMode
       });
       if (res.data.success) {
         message.success('Seat swapped successfully');
-        fetchAllocations(selectedSession);
+        if (allocationMode === 'all') {
+          fetchGlobalPattern();
+        } else {
+          fetchAllocations(selectedSession);
+        }
       } else {
         message.error(res.data.error);
       }
@@ -442,7 +447,7 @@ const Allocation = () => {
     const R = roomConfig.right_benches || 0;
 
     return (
-      <div style={{ display: 'flex', justifyContent: 'center', gap: 40, padding: '24px 16px', overflowX: 'auto', backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid #f0f0f0' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-start', gap: 40, padding: '24px 16px', overflowX: 'auto', backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid #f0f0f0' }}>
         {renderColumnGroup(roomConfig, 'LEFT', 1, L)}
         <div style={{ width: 1, backgroundColor: '#f0f0f0', alignSelf: 'stretch', margin: '0 8px' }} />
         {renderColumnGroup(roomConfig, 'MIDDLE', L + 1, M)}
