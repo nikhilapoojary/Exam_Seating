@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify, send_file
 from models import db, Student, Teacher, Classroom, Exam, Seat, SeatingAllocation
+from auth_utils import admin_required
 import pandas as pd
 from datetime import datetime
 from collections import defaultdict
@@ -25,6 +26,7 @@ reports_bp = Blueprint('reports', __name__)
 # STUDENTS ROUTES
 # =====================================================================
 @students_bp.route('/api/students', methods=['GET'])
+@admin_required
 def get_students():
     try:
         students = Student.query.all()
@@ -38,6 +40,7 @@ def get_students():
 
 
 @students_bp.route('/api/students/upload', methods=['POST'])
+@admin_required
 def upload_students():
     try:
         if 'file' not in request.files:
@@ -112,6 +115,7 @@ def upload_students():
 
 
 @students_bp.route('/api/students/<usn>', methods=['DELETE'])
+@admin_required
 def delete_student(usn):
     try:
         student = Student.query.get(usn)
@@ -125,6 +129,7 @@ def delete_student(usn):
         return jsonify({"success": False, "error": str(e)}), 500
 
 @students_bp.route('/api/students/group', methods=['DELETE'])
+@admin_required
 def delete_student_group():
     try:
         branch = request.args.get('branch')
@@ -162,6 +167,7 @@ def get_classrooms():
 
 
 @classrooms_bp.route('/api/classrooms/upload', methods=['POST'])
+@admin_required
 def upload_classrooms():
     try:
         if 'file' not in request.files:
@@ -250,6 +256,7 @@ def upload_classrooms():
         return jsonify({"success": False, "error": str(e)}), 500
         
 @classrooms_bp.route('/api/classrooms', methods=['POST'])
+@admin_required
 def add_classroom():
     try:
         data = request.get_json()
@@ -304,6 +311,7 @@ def add_classroom():
 
 
 @classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['DELETE'])
+@admin_required
 def delete_classroom(room_id):
     try:
         classroom = Classroom.query.get(room_id)
@@ -328,6 +336,7 @@ def delete_classroom(room_id):
 
 
 @classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['PUT'])
+@admin_required
 def update_classroom(room_id):
     try:
         data = request.json
@@ -399,6 +408,7 @@ def get_exams():
 
 
 @exams_bp.route('/api/exams', methods=['POST'])
+@admin_required
 def add_exam():
     try:
         data = request.get_json()
@@ -430,6 +440,7 @@ def add_exam():
 
 
 @exams_bp.route('/api/exams/<int:exam_id>', methods=['PUT'])
+@admin_required
 def update_exam(exam_id):
     try:
         exam = Exam.query.get(exam_id)
@@ -506,6 +517,7 @@ def parse_subjects_cell(cell_value):
 
 
 @exams_bp.route('/api/exams/upload', methods=['POST'])
+@admin_required
 def upload_timetable():
     try:
         if 'file' not in request.files:
@@ -599,6 +611,7 @@ def upload_timetable():
 
 
 @exams_bp.route('/api/exams/<int:exam_id>', methods=['DELETE'])
+@admin_required
 def delete_exam(exam_id):
     try:
         exam = Exam.query.get(exam_id)
@@ -612,6 +625,7 @@ def delete_exam(exam_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 @exams_bp.route('/api/exams/sem/<int:sem>', methods=['DELETE'])
+@admin_required
 def delete_exams_by_sem(sem):
     try:
         branch = request.args.get('branch')
@@ -692,6 +706,7 @@ def interleave_students_by_subject(subject_to_students):
 
 
 @allocation_bp.route('/api/allocation/generate', methods=['POST'])
+@admin_required
 def generate_allocation():
     try:
         data = request.get_json()
@@ -886,6 +901,7 @@ def get_session_allocation():
 
 
 @allocation_bp.route('/api/allocation/move', methods=['PUT'])
+@admin_required
 def move_allocation():
     try:
         data = request.get_json()
@@ -954,6 +970,7 @@ def move_allocation():
 
 
 @allocation_bp.route('/api/allocation/session', methods=['DELETE'])
+@admin_required
 def delete_session_allocation():
     try:
         date_str = request.args.get('date')
@@ -1689,6 +1706,7 @@ def get_global_pattern():
         return jsonify({"success": False, "error": str(e)}), 500
 
 @allocation_bp.route('/api/allocation/generate_all', methods=['POST'])
+@admin_required
 def generate_all_allocations():
     try:
         data = request.get_json()

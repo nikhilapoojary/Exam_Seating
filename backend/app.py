@@ -12,6 +12,7 @@ with app.app_context():
     db.create_all()
 from routes import students_bp, classrooms_bp, exams_bp, allocation_bp, reports_bp
 from routes_teacher import teachers_bp, invigilation_bp
+from routes_auth import auth_bp
 
 app.register_blueprint(students_bp)
 app.register_blueprint(classrooms_bp)
@@ -20,6 +21,7 @@ app.register_blueprint(allocation_bp)
 app.register_blueprint(reports_bp)
 app.register_blueprint(teachers_bp)
 app.register_blueprint(invigilation_bp)
+app.register_blueprint(auth_bp)
 
 @app.route('/api/test')
 def test():

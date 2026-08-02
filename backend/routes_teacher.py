@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify, send_file
 from models import db, Teacher, Classroom, SeatingAllocation, InvigilationDuty, Exam
+from auth_utils import hash_password, admin_required
 import pandas as pd
 from collections import defaultdict
 import io
@@ -13,11 +14,13 @@ teachers_bp = Blueprint('teachers', __name__)
 invigilation_bp = Blueprint('invigilation', __name__)
 
 @teachers_bp.route('/api/teachers', methods=['GET'])
+@admin_required
 def get_teachers():
     teachers = Teacher.query.all()
     return jsonify([t.to_dict() for t in teachers]), 200
 
 @teachers_bp.route('/api/teachers/<int:teacher_id>', methods=['DELETE'])
+@admin_required
 def delete_teacher(teacher_id):
     try:
         teacher = Teacher.query.get(teacher_id)
@@ -35,6 +38,7 @@ def delete_teacher(teacher_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 @teachers_bp.route('/api/teachers/upload', methods=['POST'])
+@admin_required
 def upload_teachers():
     try:
         if 'file' not in request.files:
@@ -77,7 +81,7 @@ def upload_teachers():
                 teacher = Teacher(
                     name=name,
                     email=email,
-                    password='password123' # Default password
+                    password_hash=hash_password('password123')  # Default password, hashed
                 )
                 db.session.add(teacher)
                 added_count += 1
@@ -90,6 +94,7 @@ def upload_teachers():
         return jsonify({"success": False, "error": str(e)}), 500
 
 @invigilation_bp.route('/api/invigilation/allocate', methods=['POST'])
+@admin_required
 def allocate_invigilation():
     try:
         data = request.json or {}
@@ -174,6 +179,7 @@ def get_invigilation():
         return jsonify({"success": False, "error": str(e)}), 500
 
 @invigilation_bp.route('/api/invigilation/<int:duty_id>', methods=['PUT'])
+@admin_required
 def edit_invigilation(duty_id):
     try:
         data = request.json
@@ -193,6 +199,7 @@ def edit_invigilation(duty_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 @invigilation_bp.route('/api/invigilation/session/<session_key>', methods=['DELETE'])
+@admin_required
 def delete_invigilation_session(session_key):
     try:
         if session_key == 'GLOBAL':
