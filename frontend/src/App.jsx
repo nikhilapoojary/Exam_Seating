@@ -9,7 +9,7 @@ import {
 import {
   DashboardOutlined, TeamOutlined, HomeOutlined, CalendarOutlined,
   AppstoreOutlined, FileTextOutlined, UploadOutlined, DeleteOutlined,
-  PlusOutlined, FilePdfOutlined, FileExcelOutlined, ThunderboltOutlined,
+  PlusOutlined, FilePdfOutlined, FileWordOutlined, FileExcelOutlined, ThunderboltOutlined,
   SearchOutlined, LockOutlined, EyeOutlined, EditOutlined, UserOutlined, IdcardOutlined
 } from '@ant-design/icons'
 
@@ -882,7 +882,7 @@ function Exams() {
 function Reports() {
   const navigate = useNavigate()
   const [sessionsStatus, setSessionsStatus] = useState(null)
-  const [downloading, setDownloading] = useState({ pdf: false, excel: false })
+  const [downloading, setDownloading] = useState({ pdf: false, word: false, excel: false })
 
   // Modal Preview States
   const [previewVisible, setPreviewVisible] = useState(false)
@@ -906,13 +906,16 @@ function Reports() {
     setDownloading(prev => ({ ...prev, [type]: true }))
     try {
       let res;
-      let ext = type === 'pdf' ? 'pdf' : 'xlsx'
+      let ext = type === 'pdf' ? 'pdf' : type === 'word' ? 'docx' : 'xlsx'
       let filename = '';
 
       if (isGlobal) {
         if (type === 'excel') {
           res = await API.get('/api/reports/all_sessions/excel', { responseType: 'blob' })
           filename = 'global_seating_arrangement.xlsx'
+        } else if (type === 'word') {
+          res = await API.get('/api/reports/all_sessions/word', { responseType: 'blob' })
+          filename = 'global_seating_arrangement.docx'
         } else {
           res = await API.get('/api/reports/all_sessions/pdf', { responseType: 'blob' })
           filename = 'global_seating_arrangement.pdf'
@@ -1040,6 +1043,7 @@ function Reports() {
                     <Space>
                       <Button type="default" icon={<EyeOutlined />} onClick={() => handlePreview(null, true)}>Preview</Button>
                       <Button type="primary" danger icon={<FilePdfOutlined />} onClick={() => handleDownload('pdf', null, true)} loading={downloading.pdf}>PDF</Button>
+                      <Button type="primary" style={{ background: '#1890ff', borderColor: '#1890ff' }} icon={<FileWordOutlined />} onClick={() => handleDownload('word', null, true)} loading={downloading.word}>Word</Button>
                       <Button type="primary" icon={<FileExcelOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a' }} onClick={() => handleDownload('excel', null, true)} loading={downloading.excel}>Excel</Button>
                       <Popconfirm title="Clear global allocation?" onConfirm={() => handleClear(null, true)}>
                         <Button danger icon={<DeleteOutlined />}>Clear</Button>
@@ -1059,6 +1063,7 @@ function Reports() {
                     <Space>
                       <Button type="default" icon={<EyeOutlined />} onClick={() => handlePreview(sess.key, false)}>Preview</Button>
                       <Button type="primary" danger icon={<FilePdfOutlined />} onClick={() => handleDownload('pdf', sess.key, false)} loading={downloading.pdf}>PDF</Button>
+                      <Button type="primary" style={{ background: '#1890ff', borderColor: '#1890ff' }} icon={<FileWordOutlined />} onClick={() => handleDownload('word', sess.key, false)} loading={downloading.word}>Word</Button>
                       <Button type="primary" icon={<FileExcelOutlined />} style={{ background: '#52c41a', borderColor: '#52c41a' }} onClick={() => handleDownload('excel', sess.key, false)} loading={downloading.excel}>Excel</Button>
                       <Popconfirm title="Clear this allocation?" onConfirm={() => handleClear(sess.key, false)}>
                         <Button danger icon={<DeleteOutlined />}>Clear</Button>

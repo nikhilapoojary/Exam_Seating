@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Row, Col, Select, Button, message, Popconfirm, Tag, Spin, Empty, Alert, Tabs, Modal, Statistic, Input } from 'antd';
-import { ThunderboltOutlined, FilePdfOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
+import { ThunderboltOutlined, FilePdfOutlined, FileWordOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 
@@ -276,6 +276,35 @@ const Allocation = () => {
     }
   };
 
+  const handleDownloadWord = async () => {
+    if (allocationMode === 'single' && !selectedSession) return;
+    try {
+      message.loading('Generating Word Doc...', 1.5);
+      let res;
+      let filename;
+      if (allocationMode === 'single') {
+        const [date, session] = selectedSession.split('_');
+        res = await API.get('/api/reports/session/word', {
+          params: { date, session },
+          responseType: 'blob'
+        });
+        filename = `seating_chart_${date}_${session}.docx`;
+      } else {
+        res = await API.get('/api/reports/all_sessions/word', {
+          responseType: 'blob'
+        });
+        filename = `seating_all_sessions.docx`;
+      }
+      const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      const link = document.createElement('a');
+      link.href = window.URL.createObjectURL(blob);
+      link.download = filename;
+      link.click();
+    } catch {
+      message.error('Failed to download Word Document');
+    }
+  };
+
   const uniqueSessions = [];
   const seenSessions = new Set();
   // Build a set of already-allocated session keys
@@ -525,6 +554,18 @@ const Allocation = () => {
               style={{ height: 40 }}
             >
               Download PDF
+            </Button>
+          </Col>
+          <Col>
+            <Button
+              type="default"
+              icon={<FileWordOutlined />}
+              onClick={handleDownloadWord}
+              disabled={allocationMode === 'single' ? (!selectedSession || allocations.length === 0) : allSessions.length === 0}
+              size="large"
+              style={{ height: 40, color: '#1890ff', borderColor: '#1890ff' }}
+            >
+              Download Word
             </Button>
           </Col>
 
