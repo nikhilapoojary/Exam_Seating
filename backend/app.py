@@ -2,10 +2,11 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from config import Config
 from models import db
+import os
 
 app = Flask(__name__)
 app.config.from_object(Config)
-CORS(app)
+CORS(app, origins=["http://localhost:5173"])
 db.init_app(app)
 
 with app.app_context():
@@ -32,4 +33,5 @@ def test():
         return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    debug_mode = os.getenv('FLASK_DEBUG', 'False') == 'True'
+    app.run(debug=debug_mode, port=5000)

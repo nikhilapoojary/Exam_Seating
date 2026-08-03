@@ -1144,6 +1144,7 @@ const menuItems = [
 function LandingPage() {
   const navigate = useNavigate()
   const [authModal, setAuthModal] = useState({ visible: false, role: null })
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
@@ -1247,6 +1248,40 @@ function LandingPage() {
 export default function App() {
   const navigate = useNavigate()
   const location = useLocation()
+  const [changePwModal, setChangePwModal] = useState(false)
+  const [oldPassword, setOldPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [changingPw, setChangingPw] = useState(false)
+
+  const handleChangePassword = async () => {
+    if (newPassword !== confirmPassword) {
+      message.error('New passwords do not match')
+      return
+    }
+    if (newPassword.length < 8) {
+      message.error('New password must be at least 8 characters')
+      return
+    }
+    setChangingPw(true)
+    try {
+      const res = await API.put('/api/auth/change-password', {
+        old_password: oldPassword,
+        new_password: newPassword
+      })
+      if (res.data.success) {
+        message.success('Password changed successfully')
+        setChangePwModal(false)
+        setOldPassword('')
+        setNewPassword('')
+        setConfirmPassword('')
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to change password')
+    } finally {
+      setChangingPw(false)
+    }
+  }
 
   const isPublicPage = location.pathname === '/' || location.pathname === '/student-portal'
 
@@ -1319,6 +1354,9 @@ export default function App() {
             Automatic Exam Seating Arrangement System
           </Title>
           <Space>
+            <Button onClick={() => setChangePwModal(true)}>
+              Change Password
+            </Button>
             <Button
               type="primary"
               danger
@@ -1351,6 +1389,46 @@ export default function App() {
           </Routes>
         </Content>
       </Layout>
+
+      <Modal
+        title="Change Password"
+        open={changePwModal}
+        onCancel={() => {
+          setChangePwModal(false)
+          setOldPassword('')
+          setNewPassword('')
+          setConfirmPassword('')
+        }}
+        footer={null}
+        destroyOnClose
+      >
+        <Space direction="vertical" style={{ width: '100%', marginTop: 16 }}>
+          <Input.Password
+            placeholder="Current Password"
+            value={oldPassword}
+            onChange={(e) => setOldPassword(e.target.value)}
+          />
+          <Input.Password
+            placeholder="New Password (min 8 characters)"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <Input.Password
+            placeholder="Confirm New Password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            onPressEnter={handleChangePassword}
+          />
+          <Button
+            type="primary"
+            block
+            loading={changingPw}
+            onClick={handleChangePassword}
+          >
+            Update Password
+          </Button>
+        </Space>
+      </Modal>
     </Layout>
   )
 }

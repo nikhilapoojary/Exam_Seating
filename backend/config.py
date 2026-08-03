@@ -16,3 +16,4 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SECRET_KEY = os.getenv('SECRET_KEY', 'change-this-later')
     UPLOAD_FOLDER = 'uploads'
+    MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5 MB max upload size
