@@ -25,7 +25,7 @@ class Teacher(db.Model):
     teacher_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     name       = db.Column(db.String(100), nullable=False)
     email      = db.Column(db.String(100), unique=True, nullable=False)
-    password   = db.Column(db.String(255), nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
 
     def to_dict(self):
         return {
@@ -34,6 +34,18 @@ class Teacher(db.Model):
             'email':      self.email
         }
 
+class Admin(db.Model):
+    __tablename__ = 'ADMIN'
+
+    admin_id      = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    username      = db.Column(db.String(100), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+
+    def to_dict(self):
+        return {
+            'admin_id': self.admin_id,
+            'username': self.username
+        }
 
 class Classroom(db.Model):
     __tablename__ = 'CLASSROOM'

@@ -25,6 +25,29 @@ const API = axios.create({
   baseURL: 'http://localhost:5000'
 })
 
+// Attach the JWT token to every outgoing request automatically
+API.interceptors.request.use((config) => {
+  const token = sessionStorage.getItem('authToken')
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+// If the backend says the token is invalid/expired, log the user out automatically
+API.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response && error.response.status === 401) {
+      sessionStorage.removeItem('authToken')
+      sessionStorage.removeItem('adminAuth')
+      sessionStorage.removeItem('teacherAuth')
+      window.location.href = '/'
+    }
+    return Promise.reject(error)
+  }
+)
+
 const { Sider, Content, Header } = Layout
 const { Title, Text } = Typography
 
@@ -1119,25 +1142,31 @@ function LandingPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
-  const handleLogin = () => {
-    if (authModal.role === 'admin') {
-      if (username === 'Admin' && password === 'Admin_SJEC') {
-        sessionStorage.setItem('adminAuth', 'true')
-        message.success('Admin Login Successful')
-        setAuthModal({ visible: false, role: null })
-        navigate('/admin')
-      } else {
-        message.error('Invalid Admin credentials')
+  const handleLogin = async () => {
+    try {
+      const res = await API.post('/api/auth/login', {
+        username,
+        password,
+        role: authModal.role
+      })
+
+      if (res.data.success) {
+        sessionStorage.setItem('authToken', res.data.token)
+
+        if (authModal.role === 'admin') {
+          sessionStorage.setItem('adminAuth', 'true')
+          message.success('Admin Login Successful')
+          setAuthModal({ visible: false, role: null })
+          navigate('/admin')
+        } else {
+          sessionStorage.setItem('teacherAuth', 'true')
+          message.success('Teacher Login Successful')
+          setAuthModal({ visible: false, role: null })
+          navigate('/teacher-portal')
+        }
       }
-    } else if (authModal.role === 'teacher') {
-      if (username === 'Teacher' && password === 'Teacher@123') {
-        sessionStorage.setItem('teacherAuth', 'true')
-        message.success('Teacher Login Successful')
-        setAuthModal({ visible: false, role: null })
-        navigate('/teacher-portal')
-      } else {
-        message.error('Invalid Teacher credentials')
-      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Login failed')
     }
   }
 
@@ -1289,6 +1318,7 @@ export default function App() {
               type="primary"
               danger
               onClick={() => {
+                sessionStorage.removeItem('authToken')
                 sessionStorage.removeItem('adminAuth')
                 navigate('/')
               }}
