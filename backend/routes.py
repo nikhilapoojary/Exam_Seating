@@ -1220,200 +1220,125 @@ def download_session_excel():
 
 
 
+def add_pdf_footer(canvas, doc):
+    pass
+
 def append_session_pdf_story(date_str, session, allocations, story, styles, global_mode=False):
+    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle, PageBreak, HRFlowable
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
+    
+    # Data processing
     room_allocations = defaultdict(list)
     for a in allocations:
         if a.seat:
             room_allocations[a.seat.room_id].append(a)
 
-    room_ids = list(room_allocations.keys())
-    classrooms = Classroom.query.filter(Classroom.room_id.in_(room_ids)).order_by(Classroom.room_number).all()
+    classrooms = Classroom.query.filter(Classroom.room_id.in_(room_allocations.keys())).order_by(Classroom.room_number).all()
 
-    title_style = styles['Title']
-    title_style.fontSize = 16
-    title_style.leading = 20
-    title_style.alignment = 1
-
-    sub_style = styles['Normal']
-    sub_style.fontSize = 10
-    sub_style.leading = 13
-    sub_style.alignment = 1
-
-    cell_style = ParagraphStyle(
-        'GridCell',
-        parent=styles['Normal'],
-        fontSize=7,
-        leading=8,
-        alignment=1 # Center
-    )
-
-    for idx, classroom in enumerate(classrooms):
-        # Header
-        story.append(Paragraph(f"<b>Room Number: {classroom.room_number}</b>", title_style))
-        story.append(Spacer(1, 4))
-        story.append(Paragraph(f"Session: {date_str} ({session})", sub_style))
-        story.append(Spacer(1, 4))
+    # Styles
+    center_bold_12 = ParagraphStyle('CenterBold12', parent=styles['Normal'], fontName='Times-Bold', fontSize=12, alignment=1)
+    center_bold_10 = ParagraphStyle('CenterBold10', parent=styles['Normal'], fontName='Times-Bold', fontSize=10, alignment=1)
+    right_normal_10 = ParagraphStyle('RightNormal10', parent=styles['Normal'], fontName='Times-Roman', fontSize=10, alignment=2)
+    justify_bold_10 = ParagraphStyle('JustifyBold10', parent=styles['Normal'], fontName='Times-Bold', fontSize=10, alignment=4, leading=14)
+    
+    # Dynamic Semesters
+    sems = set()
+    for a in allocations:
+        if a.student and a.student.sem:
+            sems.add(a.student.sem)
+            
+    def to_roman(num):
+        roman_map = {1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII'}
+        return roman_map.get(num, str(num))
         
-        # Show subjects in this room
-        if global_mode:
-            room_exams = {f"{a.student.branch} Sem {a.student.sem}" for a in room_allocations[classroom.room_id] if a.student}
-        else:
-            room_exams = {a.exam.subject for a in room_allocations[classroom.room_id] if a.exam}
-        story.append(Paragraph(f"Subjects: {', '.join(sorted(room_exams))} | Total allocated: {len(room_allocations[classroom.room_id])}", sub_style))
-        story.append(Spacer(1, 10))
-
-        # Visual Grid
-        L = classroom.left_benches or 0
-        M = classroom.middle_benches or 0
-        R = classroom.right_benches or 0
-        spb = classroom.seats_per_bench or 2
-        max_benches = max(L, M, R)
-
-        alloc_map = {}
+    sem_strs = [to_roman(s) for s in sorted(sems)]
+    sem_text = ", ".join(sem_strs)
+    if sem_text:
+        sem_title = f"<u>To All {sem_text} Sem Students</u>"
+    else:
+        sem_title = "<u>To All Students</u>"
+        
+    # Header
+    story.append(Paragraph("Department of Intelligent Computing & Business Systems", center_bold_12))
+    story.append(Paragraph("St Joseph Engineering College, Mangaluru – 575028", center_bold_10))
+    story.append(Spacer(1, 5))
+    story.append(HRFlowable(width="100%", thickness=1, color=colors.black, spaceAfter=5, spaceBefore=5))
+    
+    # Generation Date
+    generation_date = datetime.now().strftime('%d/%m/%Y')
+    story.append(Paragraph(f"Date: {generation_date}", right_normal_10))
+    story.append(Spacer(1, 15))
+    story.append(Paragraph(sem_title, center_bold_12))
+    story.append(Spacer(1, 15))
+    
+    desc_text = "The Seating Arrangement for the upcoming Internal test is given below. Students are required to be seated in their allotted classroom 10 minutes prior to the commencement of the examination."
+    story.append(Paragraph(desc_text, justify_bold_10))
+    story.append(Spacer(1, 20))
+    
+    # Table Data
+    table_data = [['Room No', 'Section', 'Student USNs', 'Count']]
+    
+    t_style = [
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('FONTNAME', (0, 0), (-1, 0), 'Times-BoldItalic'),
+        ('FONTNAME', (0, 1), (-1, -1), 'Times-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 10),
+        ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.black),
+        ('BOX', (0, 0), (-1, -1), 1, colors.black),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+    ]
+    
+    row_idx = 1
+    for classroom in classrooms:
+        section_allocs = defaultdict(list)
         for a in room_allocations[classroom.room_id]:
-            if a.seat:
-                alloc_map[(a.seat.bench_number, a.seat.seat_position)] = a
+            if a.student:
+                sec_name = f"{a.student.sem} {a.student.branch}"
+                section_allocs[sec_name].append(a)
+        
+        start_row = row_idx
+        sorted_sections = sorted(section_allocs.keys())
+        
+        for sec_name in sorted_sections:
+            usns = sorted([a.usn for a in section_allocs[sec_name]])
+            if not usns: continue
+            min_usn = usns[0]
+            max_usn = usns[-1]
+            usn_range = f"{min_usn} - {max_usn}" if min_usn != max_usn else min_usn
+            count = len(usns)
+            
+            table_data.append([classroom.room_number, sec_name, usn_range, str(count)])
+            row_idx += 1
+            
+        if row_idx > start_row + 1:
+            t_style.append(('SPAN', (0, start_row), (0, row_idx - 1)))
+            
+    col_widths = [60, 80, 280, 50]
+    t = Table(table_data, colWidths=col_widths, repeatRows=1)
+    t.setStyle(TableStyle(t_style))
+    
+    story.append(t)
+    
+    # Signatures at the end
+    story.append(Spacer(1, 50))
+    
+    sig_left = Paragraph("<b>Dr Vijetha U / Ms Shruti Patil</b><br/>Internal-Test Coordinators", center_bold_10)
+    sig_right = Paragraph("<b>Dr Harivinod N</b><br/>HOD-ICBS", center_bold_10)
+    
+    sig_data = [[sig_left, sig_right]]
+    # Adjust table width to span the page and align columns to left and right appropriately
+    sig_table = Table(sig_data, colWidths=[240, 240])
+    sig_table.setStyle(TableStyle([
+        ('ALIGN', (0, 0), (0, 0), 'LEFT'),
+        ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+    ]))
+    
+    story.append(sig_table)
 
-        # Create Table Data
-        # Header Row
-        header_row = []
-        header_row.append("COLUMN 1 (Left)")
-        for _ in range(spb):
-            header_row.append("")
-        header_row.append("") # Spacer
-        header_row.append("COLUMN 2 (Middle)")
-        for _ in range(spb):
-            header_row.append("")
-        header_row.append("") # Spacer
-        header_row.append("COLUMN 3 (Right)")
-        for _ in range(spb):
-            header_row.append("")
-
-        table_data = [header_row]
-
-        for i in range(max_benches):
-            row_cells = []
-
-            # LEFT
-            b_left = i + 1
-            if b_left <= L:
-                row_cells.append(f"B{b_left}")
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_left, pos))
-                    if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        display_text = f"<b>{a.usn}</b><br/>{subj_text}"
-                        row_cells.append(Paragraph(display_text, cell_style))
-                    else:
-                        row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
-            else:
-                row_cells.append("")
-                for _ in range(spb):
-                    row_cells.append("")
-
-            # Spacer
-            row_cells.append("")
-
-            # MIDDLE
-            b_mid = L + i + 1
-            if i < M:
-                row_cells.append(f"B{b_mid}")
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_mid, pos))
-                    if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        display_text = f"<b>{a.usn}</b><br/>{subj_text}"
-                        row_cells.append(Paragraph(display_text, cell_style))
-                    else:
-                        row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
-            else:
-                row_cells.append("")
-                for _ in range(spb):
-                    row_cells.append("")
-
-            # Spacer
-            row_cells.append("")
-
-            # RIGHT
-            b_right = L + M + i + 1
-            if i < R:
-                row_cells.append(f"B{b_right}")
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_right, pos))
-                    if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        display_text = f"<b>{a.usn}</b><br/>{subj_text}"
-                        row_cells.append(Paragraph(display_text, cell_style))
-                    else:
-                        row_cells.append(Paragraph("<font color='grey'>---</font>", cell_style))
-            else:
-                row_cells.append("")
-                for _ in range(spb):
-                    row_cells.append("")
-
-            table_data.append(row_cells)
-
-        # Table Styles
-        t_style = [
-            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 9),
-            ('BACKGROUND', (0, 0), (spb, 0), colors.HexColor('#e6f7ff')),
-            ('BACKGROUND', (spb + 2, 0), (2 * spb + 2, 0), colors.HexColor('#f6ffed')),
-            ('BACKGROUND', (2 * spb + 4, 0), (3 * spb + 4, 0), colors.HexColor('#fff7e6')),
-            ('SPAN', (0, 0), (spb, 0)),
-            ('SPAN', (spb + 2, 0), (2 * spb + 2, 0)),
-            ('SPAN', (2 * spb + 4, 0), (3 * spb + 4, 0)),
-            ('FONTSIZE', (0, 1), (-1, -1), 8),
-            ('TOPPADDING', (0, 0), (-1, -1), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ]
-
-        for r in range(1, max_benches + 1):
-            # LEFT column seats
-            if r - 1 < L:
-                t_style.append(('FONTNAME', (0, r), (0, r), 'Helvetica-Bold'))
-                t_style.append(('BACKGROUND', (0, r), (0, r), colors.HexColor('#fafafa')))
-                for col in range(1, spb + 1):
-                    t_style.append(('BOX', (col, r), (col, r), 0.5, colors.grey))
-                    t_style.append(('BACKGROUND', (col, r), (col, r), colors.white))
-            # MIDDLE column seats
-            if r - 1 < M:
-                t_style.append(('FONTNAME', (spb + 2, r), (spb + 2, r), 'Helvetica-Bold'))
-                t_style.append(('BACKGROUND', (spb + 2, r), (spb + 2, r), colors.HexColor('#fafafa')))
-                for col in range(spb + 3, 2 * spb + 3):
-                    t_style.append(('BOX', (col, r), (col, r), 0.5, colors.grey))
-                    t_style.append(('BACKGROUND', (col, r), (col, r), colors.white))
-            # RIGHT column seats
-            if r - 1 < R:
-                t_style.append(('FONTNAME', (2 * spb + 4, r), (2 * spb + 4, r), 'Helvetica-Bold'))
-                t_style.append(('BACKGROUND', (2 * spb + 4, r), (2 * spb + 4, r), colors.HexColor('#fafafa')))
-                for col in range(2 * spb + 5, 3 * spb + 5):
-                    t_style.append(('BOX', (col, r), (col, r), 0.5, colors.grey))
-                    t_style.append(('BACKGROUND', (col, r), (col, r), colors.white))
-
-        # Column widths
-        col_widths = []
-        for c_idx in range(3 * spb + 5):
-            if c_idx in [0, spb + 2, 2 * spb + 4]: # Label
-                col_widths.append(30)
-            elif c_idx in [spb + 1, 2 * spb + 3]: # Spacer
-                col_widths.append(25)
-            else: # Seat box
-                col_widths.append(65)
-
-        grid_table = Table(table_data, colWidths=col_widths)
-        grid_table.setStyle(TableStyle(t_style))
-        story.append(grid_table)
-        story.append(PageBreak())
-
-def add_pdf_footer(canvas, doc):
-    canvas.saveState()
-    canvas.setFont('Helvetica', 8)
-    today = datetime.now().strftime('%Y-%m-%d')
-    canvas.drawCentredString(doc.pagesize[0] / 2.0, 15, f"Generated on: {today}")
-    canvas.restoreState()
 
 @reports_bp.route('/api/reports/session/pdf', methods=['GET'])
 def download_session_pdf():
@@ -1437,11 +1362,11 @@ def download_session_pdf():
         output = io.BytesIO()
         doc = SimpleDocTemplate(
             output,
-            pagesize=landscape(A4),
-            leftMargin=20,
-            rightMargin=20,
-            topMargin=20,
-            bottomMargin=25
+            pagesize=A4,
+            leftMargin=50,
+            rightMargin=50,
+            topMargin=40,
+            bottomMargin=80
         )
 
         from reportlab.lib.styles import ParagraphStyle
@@ -1512,11 +1437,11 @@ def download_all_sessions_pdf():
         output = io.BytesIO()
         doc = SimpleDocTemplate(
             output,
-            pagesize=landscape(A4),
-            leftMargin=20,
-            rightMargin=20,
-            topMargin=20,
-            bottomMargin=25
+            pagesize=A4,
+            leftMargin=50,
+            rightMargin=50,
+            topMargin=40,
+            bottomMargin=80
         )
 
         from reportlab.lib.styles import ParagraphStyle
@@ -1875,5 +1800,243 @@ def get_student_seating(usn):
             
         return jsonify(results), 200
         
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+def generate_word_document(date_str, session, allocations, global_mode=False):
+    from docx import Document
+    from docx.shared import Pt, Inches
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    import io
+    from collections import defaultdict
+    from datetime import datetime
+
+    doc = Document()
+    
+    # Change margins
+    sections = doc.sections
+    for section in sections:
+        section.top_margin = Inches(0.5)
+        section.bottom_margin = Inches(0.5)
+        section.left_margin = Inches(0.5)
+        section.right_margin = Inches(0.5)
+
+    def add_centered_bold(text, size):
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(text)
+        run.bold = True
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(size)
+        return p
+
+    add_centered_bold("Department of Intelligent Computing & Business Systems", 12)
+    add_centered_bold("St Joseph Engineering College, Mangaluru – 575028", 10)
+    
+    # Add a line
+    p = doc.add_paragraph()
+    p_format = p.paragraph_format
+    p_format.space_after = Pt(2)
+    run = p.add_run('_' * 80)
+    run.font.size = Pt(10)
+    
+    # Date
+    generation_date = datetime.now().strftime('%d/%m/%Y')
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    run = p.add_run(f"Date: {generation_date}")
+    run.font.name = 'Times New Roman'
+    run.font.size = Pt(10)
+
+    # Dynamic Semesters
+    sems = set()
+    for a in allocations:
+        if a.student and a.student.sem:
+            sems.add(a.student.sem)
+            
+    def to_roman(num):
+        roman_map = {1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII'}
+        return roman_map.get(num, str(num))
+        
+    sem_strs = [to_roman(s) for s in sorted(sems)]
+    sem_text = ", ".join(sem_strs)
+    if sem_text:
+        sem_title = f"To All {sem_text} Sem Students"
+    else:
+        sem_title = "To All Students"
+        
+    p = add_centered_bold(sem_title, 12)
+    p.runs[0].underline = True
+    
+    # Description
+    desc_text = "The Seating Arrangement for the upcoming Internal test is given below. Students are required to be seated in their allotted classroom 10 minutes prior to the commencement of the examination."
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+    run = p.add_run(desc_text)
+    run.bold = True
+    run.font.name = 'Times New Roman'
+    run.font.size = Pt(10)
+    
+    # Process Data
+    room_allocations = defaultdict(list)
+    for a in allocations:
+        if a.seat:
+            room_allocations[a.seat.room_id].append(a)
+
+    classrooms = Classroom.query.filter(Classroom.room_id.in_(room_allocations.keys())).order_by(Classroom.room_number).all()
+    
+    # Calculate rows
+    table_data = []
+    for classroom in classrooms:
+        section_allocs = defaultdict(list)
+        for a in room_allocations[classroom.room_id]:
+            if a.student:
+                sec_name = f"{a.student.sem} {a.student.branch}"
+                section_allocs[sec_name].append(a)
+                
+        sorted_sections = sorted(section_allocs.keys())
+        room_rows = []
+        for sec_name in sorted_sections:
+            usns = sorted([a.usn for a in section_allocs[sec_name]])
+            if not usns: continue
+            min_usn = usns[0]
+            max_usn = usns[-1]
+            usn_range = f"{min_usn} - {max_usn}" if min_usn != max_usn else min_usn
+            count = len(usns)
+            room_rows.append([sec_name, usn_range, str(count)])
+        
+        if room_rows:
+            table_data.append({'room': classroom.room_number, 'rows': room_rows})
+            
+    # Create Table
+    num_rows = sum(len(r['rows']) for r in table_data) + 1
+    table = doc.add_table(rows=num_rows, cols=4)
+    table.style = 'Table Grid'
+    
+    # Header
+    headers = ['Room No', 'Section', 'Student USNs', 'Count']
+    for i, h in enumerate(headers):
+        cell = table.cell(0, i)
+        cell.text = h
+        run = cell.paragraphs[0].runs[0]
+        run.bold = True
+        run.font.italic = True
+        run.font.name = 'Times New Roman'
+        run.font.size = Pt(10)
+        cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        
+    current_row = 1
+    for r_data in table_data:
+        start_row = current_row
+        room_no = r_data['room']
+        for row_info in r_data['rows']:
+            if current_row == start_row:
+                table.cell(current_row, 0).text = room_no
+            
+            table.cell(current_row, 1).text = row_info[0]
+            table.cell(current_row, 2).text = row_info[1]
+            table.cell(current_row, 3).text = row_info[2]
+            
+            # Format cells
+            for j in range(1, 4):
+                run = table.cell(current_row, j).paragraphs[0].runs[0]
+                run.bold = True if j == 1 else False
+                run.font.name = 'Times New Roman'
+                run.font.size = Pt(10)
+                table.cell(current_row, j).paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            
+            if current_row == start_row:
+                run = table.cell(current_row, 0).paragraphs[0].runs[0]
+                run.bold = True
+                run.font.name = 'Times New Roman'
+                run.font.size = Pt(10)
+                table.cell(current_row, 0).paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                
+            current_row += 1
+            
+        # Merge Room cells
+        if len(r_data['rows']) > 1:
+            table.cell(start_row, 0).merge(table.cell(current_row - 1, 0))
+            
+    doc.add_paragraph("")
+    doc.add_paragraph("")
+    
+    # Signatures
+    table_sig = doc.add_table(rows=1, cols=2)
+    cell_left = table_sig.cell(0, 0)
+    p = cell_left.paragraphs[0]
+    p.add_run("Dr Vijetha U / Ms Shruti Patil\n").bold = True
+    p.add_run("Internal-Test Coordinators")
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    
+    cell_right = table_sig.cell(0, 1)
+    p2 = cell_right.paragraphs[0]
+    p2.add_run("Dr Harivinod N\n").bold = True
+    p2.add_run("HOD-ICBS")
+    p2.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+
+    output = io.BytesIO()
+    doc.save(output)
+    output.seek(0)
+    return output
+
+@reports_bp.route('/api/reports/session/word', methods=['GET'])
+def download_session_word():
+    try:
+        date_str = request.args.get('date')
+        session = request.args.get('session')
+
+        if not date_str or not session:
+            return jsonify({"success": False, "error": "date and session are required"}), 400
+
+        date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
+
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == date_val, Exam.session == session)\
+            .all()
+
+        if not allocations:
+            return jsonify({"success": False, "error": "No allocations found for this session."}), 404
+
+        output = generate_word_document(date_str, session, allocations)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            as_attachment=True,
+            download_name=f"seating_{date_str}_{session}.docx"
+        )
+
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@reports_bp.route('/api/reports/all_sessions/word', methods=['GET'])
+def download_all_sessions_word():
+    try:
+        global_keys = get_global_session_keys()
+        if not global_keys:
+            return jsonify({"success": False, "error": "No global allocations found in the system."}), 404
+            
+        target_date, target_session = global_keys[0]
+        
+        allocations = SeatingAllocation.query\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .filter(Exam.date == target_date, Exam.session == target_session)\
+            .all()
+
+        if not allocations:
+            return jsonify({"success": False, "error": "No allocations found in the system."}), 404
+
+        output = generate_word_document("All Days", "Global", allocations, global_mode=True)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            as_attachment=True,
+            download_name=f"global_seating_arrangement.docx"
+        )
+
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
