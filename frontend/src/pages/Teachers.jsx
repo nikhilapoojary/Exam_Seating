@@ -7,6 +7,11 @@ const { Title, Text } = Typography;
 const { Dragger } = Upload;
 
 const API = axios.create({ baseURL: 'http://localhost:5000' });
+API.interceptors.request.use((config) => {
+  const token = sessionStorage.getItem('authToken');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
 
 export default function Teachers() {
   const [sessions, setSessions] = useState([]);
@@ -177,9 +182,26 @@ export default function Teachers() {
         message.success('Teacher deleted successfully');
         fetchTeachers();
         fetchDuties('GLOBAL');
+      } else {
+        message.error(res.data.error || 'Failed to delete teacher');
       }
-    } catch {
-      message.error('Failed to delete teacher');
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to delete teacher');
+    }
+  };
+
+  const handleDeleteAllTeachers = async () => {
+    try {
+      const res = await API.delete('/api/teachers/all');
+      if (res.data.success) {
+        message.success(res.data.message || 'All teachers deleted successfully');
+        fetchTeachers();
+        fetchDuties('GLOBAL');
+      } else {
+        message.error(res.data.error || 'Failed to delete all teachers');
+      }
+    } catch (err) {
+      message.error(err.response?.data?.error || 'Failed to delete all teachers');
     }
   };
 
@@ -187,6 +209,9 @@ export default function Teachers() {
     name: 'file',
     multiple: false,
     action: 'http://localhost:5000/api/teachers/upload',
+    headers: {
+      Authorization: `Bearer ${sessionStorage.getItem('authToken')}`,
+    },
     onChange(info) {
       const { status } = info.file;
       if (status === 'done') {
@@ -307,7 +332,24 @@ export default function Teachers() {
         </Dragger>
       </Card>
 
-      <Card title="Uploaded Teachers" style={{ marginBottom: 24 }}>
+      <Card 
+        title="Uploaded Teachers" 
+        style={{ marginBottom: 24 }}
+        extra={
+          teachers.length > 0 && (
+            <Popconfirm
+              title="Delete ALL teachers?"
+              description="This will remove all teachers and clear all invigilation duties. Are you sure?"
+              onConfirm={handleDeleteAllTeachers}
+              okText="Yes, Delete All"
+              cancelText="No"
+              okButtonProps={{ danger: true }}
+            >
+              <Button danger icon={<DeleteOutlined />}>Delete All Teachers</Button>
+            </Popconfirm>
+          )
+        }
+      >
         <Table 
           columns={teacherColumns} 
           dataSource={teachers} 
@@ -341,6 +383,18 @@ export default function Teachers() {
           >
             Download Word Report
           </Button>
+          {duties.length > 0 && (
+            <Popconfirm
+              title="Delete ALL allocations?"
+              description="This will clear all invigilation duties across all sessions. Are you sure?"
+              onConfirm={() => handleDeleteSession('GLOBAL')}
+              okText="Yes, Clear All"
+              cancelText="No"
+              okButtonProps={{ danger: true }}
+            >
+              <Button danger icon={<DeleteOutlined />}>Clear All Allocations</Button>
+            </Popconfirm>
+          )}
         </Space>
 
         <Row gutter={[16, 16]}>

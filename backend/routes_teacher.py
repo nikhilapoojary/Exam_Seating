@@ -19,6 +19,19 @@ def get_teachers():
     teachers = Teacher.query.all()
     return jsonify([t.to_dict() for t in teachers]), 200
 
+@teachers_bp.route('/api/teachers/all', methods=['DELETE'])
+@admin_required
+def delete_all_teachers():
+    try:
+        InvigilationDuty.query.delete(synchronize_session=False)
+        Exam.query.update({"teacher_id": None}, synchronize_session=False)
+        count = Teacher.query.delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify({"success": True, "message": f"Successfully deleted all {count} teacher(s)."}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
 @teachers_bp.route('/api/teachers/<int:teacher_id>', methods=['DELETE'])
 @admin_required
 def delete_teacher(teacher_id):
@@ -27,8 +40,9 @@ def delete_teacher(teacher_id):
         if not teacher:
             return jsonify({"success": False, "error": "Teacher not found"}), 404
             
-        # Optional: Clean up associated invigilation duties
-        InvigilationDuty.query.filter_by(teacher_id=teacher_id).delete()
+        # Clean up associated invigilation duties and exam references
+        InvigilationDuty.query.filter_by(teacher_id=teacher_id).delete(synchronize_session=False)
+        Exam.query.filter_by(teacher_id=teacher_id).update({"teacher_id": None}, synchronize_session=False)
         
         db.session.delete(teacher)
         db.session.commit()

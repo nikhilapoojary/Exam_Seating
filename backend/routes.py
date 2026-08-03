@@ -310,6 +310,22 @@ def add_classroom():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@classrooms_bp.route('/api/classrooms/all', methods=['DELETE'])
+@admin_required
+def delete_all_classrooms():
+    try:
+        from models import SeatingAllocation, InvigilationDuty
+        SeatingAllocation.query.delete(synchronize_session=False)
+        InvigilationDuty.query.delete(synchronize_session=False)
+        Seat.query.delete(synchronize_session=False)
+        count = Classroom.query.delete(synchronize_session=False)
+        db.session.commit()
+        return jsonify({"success": True, "message": f"Successfully deleted all {count} classroom(s)."}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['DELETE'])
 @admin_required
 def delete_classroom(room_id):

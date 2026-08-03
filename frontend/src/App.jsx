@@ -218,6 +218,20 @@ function Classrooms() {
     }
   }
 
+  const handleDeleteAllClassrooms = async () => {
+    try {
+      const res = await API.delete('/api/classrooms/all')
+      if (res.data.success) {
+        message.success(res.data.message || 'All classrooms deleted successfully')
+        fetchClassrooms()
+      } else {
+        message.error(res.data.error || 'Failed to delete all classrooms')
+      }
+    } catch {
+      message.error('Failed to delete all classrooms')
+    }
+  }
+
   const handleEditClick = (record) => {
     setEditingRoom(record)
     editForm.setFieldsValue(record)
@@ -431,7 +445,23 @@ function Classrooms() {
         </Form>
       </Card>
 
-      <Card title={`Total Classrooms: ${classrooms.length}`}>
+      <Card 
+        title={`Total Classrooms: ${classrooms.length}`}
+        extra={
+          classrooms.length > 0 && (
+            <Popconfirm
+              title="Delete ALL classrooms?"
+              description="This will also remove associated seating and invigilation allocations. Are you sure?"
+              onConfirm={handleDeleteAllClassrooms}
+              okText="Yes, Delete All"
+              cancelText="No"
+              okButtonProps={{ danger: true }}
+            >
+              <Button danger icon={<DeleteOutlined />}>Delete All Classrooms</Button>
+            </Popconfirm>
+          )
+        }
+      >
         <Table
           columns={columns}
           dataSource={classrooms}
