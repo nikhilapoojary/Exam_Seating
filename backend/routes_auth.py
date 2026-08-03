@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from models import db, Admin, Teacher
-from auth_utils import verify_password
+from auth_utils import verify_password, hash_password, login_required
 import jwt
 import datetime
 from flask import current_app
@@ -43,4 +43,41 @@ def login():
             return jsonify({"success": True, "token": token, "role": "teacher", "name": user.name}), 200
 
     except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@auth_bp.route('/api/auth/change-password', methods=['PUT'])
+@login_required
+def change_password():
+    try:
+        data = request.get_json()
+        old_password = data.get('old_password', '')
+        new_password = data.get('new_password', '')
+
+        if not old_password or not new_password:
+            return jsonify({"success": False, "error": "Old and new password are required"}), 400
+
+        if len(new_password) < 8:
+            return jsonify({"success": False, "error": "New password must be at least 8 characters"}), 400
+
+        role = request.user_role
+        user_id = request.user_id
+
+        if role == 'admin':
+            user = Admin.query.get(user_id)
+        else:
+            user = Teacher.query.get(user_id)
+
+        if not user:
+            return jsonify({"success": False, "error": "User not found"}), 404
+
+        if not verify_password(old_password, user.password_hash):
+            return jsonify({"success": False, "error": "Current password is incorrect"}), 401
+
+        user.password_hash = hash_password(new_password)
+        db.session.commit()
+
+        return jsonify({"success": True, "message": "Password changed successfully"}), 200
+
+    except Exception as e:
+        db.session.rollback()
         return jsonify({"success": False, "error": str(e)}), 500
