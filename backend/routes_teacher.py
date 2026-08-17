@@ -63,15 +63,13 @@ def upload_teachers():
             
         df = pd.read_excel(file)
         
-        # Determine column names (case-insensitive)
-        cols = {c.lower().strip(): c for c in df.columns}
-        
-        name_col = cols.get('name', cols.get('teacher name'))
-        init_col = cols.get('init')
-        email_col = cols.get('email', cols.get('email id'))
-        
-        if not name_col:
-            return jsonify({"success": False, "error": "Excel must contain a 'NAME' column"}), 400
+        if len(df.columns) < 1:
+            return jsonify({"success": False, "error": "Excel must contain at least one column for Teacher Name"}), 400
+            
+        orig_cols = list(df.columns)
+        name_col = orig_cols[0]
+        init_col = orig_cols[1] if len(orig_cols) > 1 else None
+        email_col = orig_cols[2] if len(orig_cols) > 2 else None
             
         added_count = 0
         for _, row in df.iterrows():

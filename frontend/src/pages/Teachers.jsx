@@ -277,10 +277,10 @@ export default function Teachers() {
 
   const teacherColumns = [
     {
-      title: 'ID',
+      title: 'Sl No.',
       key: 'id',
       width: '10%',
-      render: (text, record, index) => index + 1,
+      render: (text, record) => teachers.indexOf(record) + 1,
     },
     {
       title: 'Name',

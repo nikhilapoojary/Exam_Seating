@@ -66,14 +66,30 @@ def upload_students():
 
         df = pd.read_excel(file)
         
-        required_cols = ['usn', 'name']
-        if not all(col in df.columns.astype(str).str.lower().str.strip() for col in required_cols):
+        if len(df.columns) < 2:
             return jsonify({
                 "success": False, 
-                "error": "Excel file must contain 'usn' and 'name' columns"
+                "error": "Excel file must contain at least two columns for USN and Name"
             }), 400
 
-        df.columns = df.columns.astype(str).str.lower().str.strip()
+        cols = df.columns.astype(str).str.lower().str.strip().tolist()
+        df.columns = cols
+        
+        usn_col = None
+        name_col = None
+        
+        for c in cols:
+            if not usn_col and any(k in c for k in ['usn', 'reg', 'roll', 'id']):
+                usn_col = c
+            elif not name_col and any(k in c for k in ['name', 'student']):
+                name_col = c
+                
+        if not usn_col:
+            usn_col = cols[0]
+        if not name_col:
+            name_col = cols[1] if cols[0] == usn_col else cols[0]
+
+        df.rename(columns={usn_col: 'usn', name_col: 'name'}, inplace=True)
 
         inserted_count = 0
         skipped_count = 0
@@ -181,15 +197,22 @@ def upload_classrooms():
             return jsonify({"success": False, "error": "Only .xlsx files are allowed"}), 400
 
         df = pd.read_excel(file)
-        df.columns = df.columns.astype(str).str.lower().str.strip()
-
-        required_cols = ['room_number', 'left_benches', 'middle_benches', 'right_benches', 'seats_per_bench']
-        missing = [c for c in required_cols if c not in df.columns]
-        if missing:
+        
+        if len(df.columns) < 5:
             return jsonify({
                 "success": False,
-                "error": f"Excel must contain columns: {', '.join(required_cols)}. Missing: {', '.join(missing)}"
+                "error": "Excel file must contain at least 5 columns (Room Number, Left Benches, Middle Benches, Right Benches, Seats per Bench)"
             }), 400
+
+        # Rename first 5 columns based on their position, allowing any column headers
+        cols = list(df.columns)
+        df.rename(columns={
+            cols[0]: 'room_number',
+            cols[1]: 'left_benches',
+            cols[2]: 'middle_benches',
+            cols[3]: 'right_benches',
+            cols[4]: 'seats_per_bench'
+        }, inplace=True)
 
         added_count = 0
         skipped_rooms = []
@@ -493,42 +516,35 @@ def parse_subjects_cell(cell_value):
     if not cell_value or str(cell_value).strip() == '' or str(cell_value) == 'nan':
         return results
     
-    # Split by comma that is outside brackets
-    parts = []
-    current = ''
-    depth = 0
-    for char in str(cell_value):
-        if char == '(':
-            depth += 1
-            current += char
-        elif char == ')':
-            depth -= 1
-            current += char
-        elif char == ',' and depth == 0:
-            parts.append(current.strip())
-            current = ''
-        else:
-            current += char
-    if current.strip():
-        parts.append(current.strip())
+    import re
+    val = str(cell_value)
     
-    # Parse each part
-    for part in parts:
-        part = part.strip()
-        if '(' in part and ')' in part:
-            subject_name = part[:part.index('(')].strip()
-            branches_str = part[part.index('(')+1:part.index(')')].strip()
-            branches = [b.strip() for b in branches_str.split(',')]
-        else:
-            subject_name = part.strip()
-            branches = ['ALL']
-        
-        if subject_name:
+    # If there are parentheses, extract all "Subject (Branches)" pairs
+    if '(' in val and ')' in val:
+        matches = re.findall(r'([^()]+)\(([^()]+)\)', val)
+        for subj, branches_str in matches:
+            subj = subj.strip(' \n\t,/')
+            if not subj: 
+                continue
+            
+            # Split branches by comma or slash
+            branches_str = branches_str.replace('/', ',')
+            branches = [b.strip() for b in branches_str.split(',') if b.strip()]
+            
             results.append({
-                'subject': subject_name,
+                'subject': subj,
                 'branches': branches
             })
-    
+    else:
+        # If no parentheses at all, split by newline or comma
+        parts = re.split(r'[\n,]+', val)
+        for part in parts:
+            if part.strip():
+                results.append({
+                    'subject': part.strip(),
+                    'branches': ['ALL']
+                })
+                
     return results
 
 
@@ -1166,8 +1182,8 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
                 for pos in range(1, spb + 1):
                     a = alloc_map.get((b_left, pos))
                     if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}"
+                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
+                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
                         worksheet.write(row_idx, pos, text_val, get_seat_format(a.student.branch if a.student else None))
                     else:
                         worksheet.write(row_idx, pos, "---", empty_fmt)
@@ -1186,8 +1202,8 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
                 for pos in range(1, spb + 1):
                     a = alloc_map.get((b_mid, pos))
                     if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}"
+                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
+                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
                         worksheet.write(row_idx, spb + 2 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
                     else:
                         worksheet.write(row_idx, spb + 2 + pos, "---", empty_fmt)
@@ -1206,8 +1222,8 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
                 for pos in range(1, spb + 1):
                     a = alloc_map.get((b_right, pos))
                     if a:
-                        subj_text = f"{a.student.branch} Sem {a.student.sem}" if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}"
+                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
+                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
                         worksheet.write(row_idx, 2 * spb + 4 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
                     else:
                         worksheet.write(row_idx, 2 * spb + 4 + pos, "---", empty_fmt)
