@@ -1,11 +1,21 @@
 from flask import Flask, jsonify
 from flask_cors import CORS
 from config import Config
+from extensions import limiter
 from models import db
 import os
+import logging
+
+logging.basicConfig(
+    level=logging.ERROR, 
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 
 app = Flask(__name__)
 app.config.from_object(Config)
+
+limiter.init_app(app)
+
 CORS(app, origins=["http://localhost:5173"])
 db.init_app(app)
 
@@ -33,5 +43,6 @@ def test():
         return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
-    debug_mode = os.getenv('FLASK_DEBUG', 'True') == 'True'
+    # Default to False for production safety unless explicitly enabled
+    debug_mode = os.getenv('FLASK_DEBUG', 'False').lower() in ('true', '1', 't')
     app.run(debug=debug_mode, port=5000)

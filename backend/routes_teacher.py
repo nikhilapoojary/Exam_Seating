@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from flask import Blueprint, request, jsonify, send_file
 from models import db, Teacher, Classroom, SeatingAllocation, InvigilationDuty, Exam
 from auth_utils import hash_password, admin_required
@@ -9,6 +10,8 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from sqlalchemy import func
+from file_validation import is_valid_excel_file
+from extensions import limiter
 
 teachers_bp = Blueprint('teachers', __name__)
 invigilation_bp = Blueprint('invigilation', __name__)
@@ -28,9 +31,16 @@ def delete_all_teachers():
         count = Teacher.query.delete(synchronize_session=False)
         db.session.commit()
         return jsonify({"success": True, "message": f"Successfully deleted all {count} teacher(s)."}), 200
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @teachers_bp.route('/api/teachers/<int:teacher_id>', methods=['DELETE'])
 @admin_required
@@ -47,19 +57,29 @@ def delete_teacher(teacher_id):
         db.session.delete(teacher)
         db.session.commit()
         return jsonify({"success": True, "message": "Teacher deleted successfully"})
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @teachers_bp.route('/api/teachers/upload', methods=['POST'])
+@limiter.limit('5 per minute')
 @admin_required
 def upload_teachers():
     try:
         if 'file' not in request.files:
             return jsonify({"success": False, "error": "No file part"}), 400
         file = request.files['file']
-        if file.filename == '':
-            return jsonify({"success": False, "error": "No selected file"}), 400
+        
+        is_valid, error_msg = is_valid_excel_file(file)
+        if not is_valid:
+            return jsonify({"success": False, "error": error_msg}), 400
             
         df = pd.read_excel(file)
         
@@ -103,7 +123,9 @@ def upload_teachers():
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation/allocate', methods=['POST'])
 @admin_required
@@ -176,7 +198,9 @@ def allocate_invigilation():
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation', methods=['GET'])
 def get_invigilation():
@@ -188,7 +212,9 @@ def get_invigilation():
             duties = InvigilationDuty.query.filter_by(session_key=session_key).all()
         return jsonify([d.to_dict() for d in duties]), 200
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation/<int:duty_id>', methods=['PUT'])
 @admin_required
@@ -208,7 +234,9 @@ def edit_invigilation(duty_id):
         return jsonify({"success": True, "message": "Invigilator updated successfully"}), 200
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation/session/<session_key>', methods=['DELETE'])
 @admin_required
@@ -227,9 +255,16 @@ def delete_invigilation_session(session_key):
             "message": f"Successfully removed {deleted_count} invigilation duties for session {session_key.replace('_', ' ')}",
             "deleted_count": deleted_count
         }), 200
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 
@@ -450,7 +485,9 @@ def download_invigilation_pdf():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @invigilation_bp.route('/api/reports/invigilation/word', methods=['GET'])
@@ -650,7 +687,9 @@ def download_invigilation_word():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @invigilation_bp.route('/api/reports/invigilation/excel', methods=['GET'])
@@ -706,7 +745,9 @@ def download_invigilation_excel():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 # =====================================================================
@@ -768,4 +809,6 @@ def get_teacher_duties(initials):
         }), 200
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500

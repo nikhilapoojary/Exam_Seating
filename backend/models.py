@@ -38,12 +38,16 @@ class Admin(db.Model):
     __tablename__ = 'ADMIN'
 
     admin_id      = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    fullname      = db.Column(db.String(100), nullable=True)
+    email         = db.Column(db.String(100), unique=True, nullable=True)
     username      = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
 
     def to_dict(self):
         return {
             'admin_id': self.admin_id,
+            'fullname': self.fullname,
+            'email': self.email,
             'username': self.username
         }
 

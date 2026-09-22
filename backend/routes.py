@@ -1,3 +1,4 @@
+from sqlalchemy.exc import IntegrityError
 from flask import Blueprint, request, jsonify, send_file
 from models import db, Student, Teacher, Classroom, Exam, Seat, SeatingAllocation
 from auth_utils import admin_required
@@ -10,6 +11,8 @@ from reportlab.lib.pagesizes import landscape, A4
 from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from file_validation import is_valid_excel_file
+from extensions import limiter
 
 # =====================================================================
 # Blueprints
@@ -36,10 +39,13 @@ def get_students():
             "total":   len(students)
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @students_bp.route('/api/students/upload', methods=['POST'])
+@limiter.limit('5 per minute')
 @admin_required
 def upload_students():
     try:
@@ -47,11 +53,10 @@ def upload_students():
             return jsonify({"success": False, "error": "No file provided"}), 400
             
         file = request.files['file']
-        if file.filename == '':
-            return jsonify({"success": False, "error": "No file selected"}), 400
-            
-        if not file.filename.endswith('.xlsx'):
-            return jsonify({"success": False, "error": "Only .xlsx files are allowed"}), 400
+        
+        is_valid, error_msg = is_valid_excel_file(file)
+        if not is_valid:
+            return jsonify({"success": False, "error": error_msg}), 400
 
         branch = request.form.get('branch')
         sem = request.form.get('sem')
@@ -127,7 +132,9 @@ def upload_students():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @students_bp.route('/api/students/<usn>', methods=['DELETE'])
@@ -140,9 +147,16 @@ def delete_student(usn):
         db.session.delete(student)
         db.session.commit()
         return jsonify({"success": True, "message": f"Student {usn} deleted"})
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @students_bp.route('/api/students/group', methods=['DELETE'])
 @admin_required
@@ -162,9 +176,16 @@ def delete_student_group():
             "message": f"Successfully deleted {deleted_count} students from {branch} Sem {sem}",
             "deleted": deleted_count
         })
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 # =====================================================================
@@ -179,10 +200,13 @@ def get_classrooms():
             "data":    [c.to_dict() for c in classrooms]
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @classrooms_bp.route('/api/classrooms/upload', methods=['POST'])
+@limiter.limit('5 per minute')
 @admin_required
 def upload_classrooms():
     try:
@@ -276,7 +300,9 @@ def upload_classrooms():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
         
 @classrooms_bp.route('/api/classrooms', methods=['POST'])
 @admin_required
@@ -330,7 +356,9 @@ def add_classroom():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @classrooms_bp.route('/api/classrooms/all', methods=['DELETE'])
@@ -344,9 +372,16 @@ def delete_all_classrooms():
         count = Classroom.query.delete(synchronize_session=False)
         db.session.commit()
         return jsonify({"success": True, "message": f"Successfully deleted all {count} classroom(s)."}), 200
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['DELETE'])
@@ -369,9 +404,16 @@ def delete_classroom(room_id):
         db.session.delete(classroom)
         db.session.commit()
         return jsonify({"success": True, "message": f"Classroom {room_id} deleted"})
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @classrooms_bp.route('/api/classrooms/<int:room_id>', methods=['PUT'])
@@ -428,7 +470,9 @@ def update_classroom(room_id):
         })
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 # =====================================================================
@@ -443,7 +487,9 @@ def get_exams():
             "data":    [e.to_dict() for e in exams]
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @exams_bp.route('/api/exams', methods=['POST'])
@@ -475,7 +521,9 @@ def add_exam():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @exams_bp.route('/api/exams/<int:exam_id>', methods=['PUT'])
@@ -507,7 +555,9 @@ def update_exam(exam_id):
         })
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 
@@ -549,6 +599,7 @@ def parse_subjects_cell(cell_value):
 
 
 @exams_bp.route('/api/exams/upload', methods=['POST'])
+@limiter.limit('5 per minute')
 @admin_required
 def upload_timetable():
     try:
@@ -639,7 +690,9 @@ def upload_timetable():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @exams_bp.route('/api/exams/<int:exam_id>', methods=['DELETE'])
@@ -652,9 +705,16 @@ def delete_exam(exam_id):
         db.session.delete(exam)
         db.session.commit()
         return jsonify({"success": True, "message": f"Exam {exam_id} deleted"})
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @exams_bp.route('/api/exams/sem/<int:sem>', methods=['DELETE'])
 @admin_required
@@ -685,9 +745,16 @@ def delete_exams_by_sem(sem):
             msg += f" (Branch: {branch})"
             
         return jsonify({"success": True, "message": msg})
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 # =====================================================================
@@ -874,7 +941,9 @@ def generate_allocation():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @allocation_bp.route('/api/allocation/session', methods=['GET'])
@@ -929,7 +998,9 @@ def get_session_allocation():
             "total": len(data)
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @allocation_bp.route('/api/allocation/move', methods=['PUT'])
@@ -998,7 +1069,9 @@ def move_allocation():
         })
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @allocation_bp.route('/api/allocation/session', methods=['DELETE'])
@@ -1028,9 +1101,16 @@ def delete_session_allocation():
                 "success": True,
                 "message": "No allocations to delete for this session."
             })
+    except IntegrityError as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"IntegrityError: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Cannot delete this record because it is referenced elsewhere (e.g., seats, allocations, or duties). Please delete related records first."}), 400
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 
@@ -1265,7 +1345,9 @@ def download_session_excel():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 
@@ -1435,7 +1517,9 @@ def download_session_pdf():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @reports_bp.route('/api/reports/all_sessions/excel', methods=['GET'])
@@ -1464,7 +1548,9 @@ def download_all_sessions_excel():
             download_name=f"global_seating_arrangement.xlsx"
         )
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @reports_bp.route('/api/reports/all_sessions/pdf', methods=['GET'])
 def download_all_sessions_pdf():
@@ -1510,7 +1596,9 @@ def download_all_sessions_pdf():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 def get_global_session_keys():
     # Helper to find the largest group of sessions that share the exact same seating pattern
@@ -1580,7 +1668,9 @@ def get_sessions_status():
             "data": data
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @allocation_bp.route('/api/allocation/all_sessions', methods=['GET'])
@@ -1604,7 +1694,9 @@ def get_all_sessions():
             "data": data
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 @allocation_bp.route('/api/allocation/global_pattern', methods=['GET'])
@@ -1660,7 +1752,9 @@ def get_global_pattern():
             "total": len(data)
         })
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @allocation_bp.route('/api/allocation/generate_all', methods=['POST'])
 @admin_required
@@ -1743,7 +1837,9 @@ def generate_all_allocations():
 
     except Exception as e:
         db.session.rollback()
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 @allocation_bp.route('/api/allocation/detect_mode', methods=['GET'])
 def detect_allocation_mode():
     """Auto-detect whether allocations are 'all' (global/same for all days) or 'single' (per session)."""
@@ -1774,7 +1870,9 @@ def detect_allocation_mode():
             return jsonify({"success": True, "mode": "single", "reason": "per_session"})
             
     except Exception as e:
-        return jsonify({"success": False, "error": str(e), "mode": "single"}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred", "mode": "single"}), 500
 
 
 @students_bp.route('/api/student/seating/<usn>', methods=['GET'])
@@ -1851,7 +1949,9 @@ def get_student_seating(usn):
         return jsonify(results), 200
         
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
 def generate_word_document(date_str, session, allocations, global_mode=False):
@@ -2060,7 +2160,9 @@ def download_session_word():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @reports_bp.route('/api/reports/all_sessions/word', methods=['GET'])
 def download_all_sessions_word():
@@ -2089,4 +2191,6 @@ def download_all_sessions_word():
         )
 
     except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+        import logging
+        logging.error(f"Error: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500

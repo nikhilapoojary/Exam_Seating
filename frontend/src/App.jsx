@@ -1174,41 +1174,60 @@ const menuItems = [
 function LandingPage() {
   const navigate = useNavigate()
   const [authModal, setAuthModal] = useState({ visible: false, role: null })
-  const [confirmPassword, setConfirmPassword] = useState('')
+  const [isSignUp, setIsSignUp] = useState(false)
+  const [fullname, setFullname] = useState('')
+  const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
 
-  const handleLogin = async () => {
+  const handleAuth = async () => {
     try {
-      const res = await API.post('/api/auth/login', {
-        username,
-        password,
-        role: authModal.role
-      })
-
-      if (res.data.success) {
-        sessionStorage.setItem('authToken', res.data.token)
-
-        if (authModal.role === 'admin') {
+      if (isSignUp) {
+        const res = await API.post('/api/auth/register', {
+          fullname, email, username, password
+        })
+        if (res.data.success) {
+          sessionStorage.setItem('authToken', res.data.token)
           sessionStorage.setItem('adminAuth', 'true')
-          message.success('Admin Login Successful')
+          message.success('Registered and Signed in successfully!')
           setAuthModal({ visible: false, role: null })
+          setIsSignUp(false)
           navigate('/admin')
-        } else {
-          sessionStorage.setItem('teacherAuth', 'true')
-          message.success('Teacher Login Successful')
-          setAuthModal({ visible: false, role: null })
-          navigate('/teacher-portal')
+        }
+      } else {
+        const res = await API.post('/api/auth/login', {
+          username,
+          password,
+          role: authModal.role
+        })
+
+        if (res.data.success) {
+          sessionStorage.setItem('authToken', res.data.token)
+
+          if (authModal.role === 'admin') {
+            sessionStorage.setItem('adminAuth', 'true')
+            message.success('Admin Login Successful')
+            setAuthModal({ visible: false, role: null })
+            navigate('/admin')
+          } else {
+            sessionStorage.setItem('teacherAuth', 'true')
+            message.success('Teacher Login Successful')
+            setAuthModal({ visible: false, role: null })
+            navigate('/teacher-portal')
+          }
         }
       }
     } catch (err) {
-      message.error(err.response?.data?.error || 'Login failed')
+      message.error(err.response?.data?.error || (isSignUp ? 'Registration failed' : 'Login failed'))
     }
   }
 
   const showModal = (role) => {
     setUsername('')
     setPassword('')
+    setFullname('')
+    setEmail('')
+    setIsSignUp(false)
     setAuthModal({ visible: true, role })
   }
 
@@ -1246,14 +1265,31 @@ function LandingPage() {
       </Space>
 
       <Modal
-        title={authModal.role === 'admin' ? 'Admin Login' : 'Teacher Login'}
+        title={authModal.role === 'admin' ? (isSignUp ? 'Admin Sign Up' : 'Admin Login') : 'Teacher Login'}
         open={authModal.visible}
-        onOk={handleLogin}
+        onOk={handleAuth}
         onCancel={() => setAuthModal({ visible: false, role: null })}
-        okText="Login"
+        okText={isSignUp ? "Sign Up" : "Login"}
         destroyOnClose
       >
         <Space direction="vertical" style={{ width: '100%', marginTop: 16 }}>
+          {authModal.role === 'admin' && isSignUp && (
+            <>
+              <Input
+                size="large"
+                placeholder="Full Name"
+                value={fullname}
+                onChange={(e) => setFullname(e.target.value)}
+              />
+              <Input
+                size="large"
+                placeholder="Email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </>
+          )}
           <Input
             size="large"
             placeholder="Username"
@@ -1267,8 +1303,21 @@ function LandingPage() {
             prefix={<LockOutlined />}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            onPressEnter={handleLogin}
+            onPressEnter={handleAuth}
           />
+          {authModal.role === 'admin' && (
+            <div style={{ textAlign: 'center', marginTop: 8 }}>
+              {isSignUp ? (
+                <Text type="secondary">
+                  Already have an account? <a onClick={() => setIsSignUp(false)}>Log In</a>
+                </Text>
+              ) : (
+                <Text type="secondary">
+                  New Admin? <a onClick={() => setIsSignUp(true)}>Sign Up</a>
+                </Text>
+              )}
+            </div>
+          )}
         </Space>
       </Modal>
     </div>
