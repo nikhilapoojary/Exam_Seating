@@ -94,10 +94,11 @@ def compute_allocations(students_by_group, student_details, group_to_subject, se
                     st_list = valid_groups[g]
                     subj = group_to_subject[g]
                     
-                    # Calculate shared exams with active groups
+                    # Calculate shared exams with adjacent seat only
                     shared_exams = 0
-                    for ag in active_g:
-                        ag_subj = group_to_subject[ag]
+                    adjacent_g = active_groups[col_idx - 1] if col_idx > 0 else None
+                    if adjacent_g and adjacent_g != "EMPTY":
+                        ag_subj = group_to_subject[adjacent_g]
                         if isinstance(subj, set) and isinstance(ag_subj, set):
                             shared_exams += len(subj.intersection(ag_subj))
                         else:
@@ -105,12 +106,13 @@ def compute_allocations(students_by_group, student_details, group_to_subject, se
                                 shared_exams += 1
                                 
                     is_diff_exam = -shared_exams # Fewer shared exams is better
+                    is_diff_adjacent_sem = 1 if (adjacent_g and adjacent_g != "EMPTY" and g[0] != adjacent_g[0]) else 0
                     is_diff_class = 1 if g not in active_g else 0
                     
                     active_sems = [ag[0] for ag in active_g]
                     is_diff_sem = 1 if g[0] not in active_sems else 0
                     
-                    return (is_diff_exam, is_diff_class, is_diff_sem, len(st_list), hash(str(g) + str(session_seed)))
+                    return (is_diff_exam, is_diff_adjacent_sem, is_diff_class, is_diff_sem, len(st_list), hash(str(g) + str(session_seed)))
 
                 best_group = max(valid_groups.keys(), key=sort_key)
                 
