@@ -373,6 +373,7 @@ const Allocation = () => {
   const renderColumnGroup = (roomConfig, type, startBench, count) => {
     const benches = [];
     const spb = roomConfig.seats_per_bench || 2;
+    const isLab = roomConfig.room_number.toLowerCase().includes('lab');
 
     for (let i = 0; i < count; i++) {
       const benchNum = startBench + i;
@@ -438,6 +439,27 @@ const Allocation = () => {
                 </div>
               );
 
+              if (isLab && idx < spb - 1) {
+                  return (
+                      <React.Fragment key={`frag-${seatPos}`}>
+                          {seatDiv}
+                          <div style={{
+                            width: 90,
+                            height: 42,
+                            border: '1px dashed #e8e8e8',
+                            borderRadius: 6,
+                            backgroundColor: '#fafafa',
+                            color: '#d9d9d9',
+                            display: 'flex',
+                            justifyContent: 'center',
+                            alignItems: 'center'
+                          }}>
+                              <span style={{ fontSize: '12px' }}>—</span>
+                          </div>
+                      </React.Fragment>
+                  );
+              }
+
               if (spb === 2 && idx === 0) {
                 return (
                   <React.Fragment key={`group-${seatPos}`}>
@@ -482,9 +504,10 @@ const Allocation = () => {
     const roomConfig = classrooms.find(c => c.room_id === parseInt(roomId, 10));
     if (!roomConfig) return null;
 
+    const isLab = roomConfig.room_number.toLowerCase().includes('lab');
     const L = roomConfig.left_benches || 0;
     const M = roomConfig.middle_benches || 0;
-    const R = roomConfig.right_benches || 0;
+    const R = isLab ? 0 : (roomConfig.right_benches || 0);
 
     return (
       <div style={{ display: 'flex', justifyContent: 'flex-start', gap: 40, padding: '24px 16px', overflowX: 'auto', backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid #f0f0f0' }}>

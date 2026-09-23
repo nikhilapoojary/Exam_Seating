@@ -28,7 +28,8 @@ def compute_allocations(students_by_group, student_details, group_to_subject, se
                     blocks.append(block)
         
         if blocks:
-            available_rooms.append({"room_id": room.room_id, "blocks": blocks, "spb": spb})
+            is_lab = 'lab' in room.room_number.lower()
+            available_rooms.append({"room_id": room.room_id, "blocks": blocks, "spb": spb, "is_lab": is_lab})
 
     session_seed = hash(session_str) if session_str else 0
     allocations_to_save = []
@@ -66,7 +67,7 @@ def compute_allocations(students_by_group, student_details, group_to_subject, se
                 active_g = [g for g in active_groups if g not in (None, "EMPTY")]
                 
                 # 1. Middle seat empty rule check
-                if max_spb == 3 and col_idx == 1:
+                if max_spb == 3 and col_idx == 1 and not room_data.get("is_lab"):
                     must_leave_empty = True
                     for vg in valid_groups:
                         vg_subj = group_to_subject[vg]

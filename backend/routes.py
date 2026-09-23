@@ -1215,10 +1215,21 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
 
     for classroom in classrooms:
         worksheet = workbook.add_worksheet(f"Room {classroom.room_number}")
+        
+        is_lab = 'lab' in classroom.room_number.lower()
         L = classroom.left_benches or 0
         M = classroom.middle_benches or 0
-        R = classroom.right_benches or 0
+        R = 0 if is_lab else (classroom.right_benches or 0)
         spb = classroom.seats_per_bench or 2
+        
+        # Determine display structure
+        if is_lab:
+            display_spb = spb * 2 - 1
+        elif spb == 2:
+            display_spb = 3
+        else:
+            display_spb = spb
+            
         max_benches = max(L, M, R)
 
         alloc_map = {}
@@ -1228,16 +1239,18 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
 
         # Set column widths
         worksheet.set_column(0, 0, 8) # Left Label
-        for col in range(1, spb + 1):
+        for col in range(1, display_spb + 1):
             worksheet.set_column(col, col, 20) # Left Seats
-        worksheet.set_column(spb + 1, spb + 1, 3) # Spacer 1
-        worksheet.set_column(spb + 2, spb + 2, 8) # Middle Label
-        for col in range(spb + 3, 2 * spb + 3):
+        worksheet.set_column(display_spb + 1, display_spb + 1, 3) # Spacer 1
+        worksheet.set_column(display_spb + 2, display_spb + 2, 8) # Middle Label
+        for col in range(display_spb + 3, 2 * display_spb + 3):
             worksheet.set_column(col, col, 20) # Middle Seats
-        worksheet.set_column(2 * spb + 3, 2 * spb + 3, 3) # Spacer 2
-        worksheet.set_column(2 * spb + 4, 2 * spb + 4, 8) # Right Label
-        for col in range(2 * spb + 5, 3 * spb + 5):
-            worksheet.set_column(col, col, 20) # Right Seats
+            
+        if not is_lab:
+            worksheet.set_column(2 * display_spb + 3, 2 * display_spb + 3, 3) # Spacer 2
+            worksheet.set_column(2 * display_spb + 4, 2 * display_spb + 4, 8) # Right Label
+            for col in range(2 * display_spb + 5, 3 * display_spb + 5):
+                worksheet.set_column(col, col, 20) # Right Seats
 
         # Set Row Heights
         worksheet.set_row(0, 28)
@@ -1245,14 +1258,50 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
 
         # Write Title Row
         title_text = f"Room Number: {classroom.room_number}  |  Session: {date_str} ({session})  |  Total Allocated: {len(room_allocations[classroom.room_id])}"
-        worksheet.merge_range(0, 0, 0, 3 * spb + 4, title_text, title_fmt)
+        max_col = (2 * display_spb + 2) if is_lab else (3 * display_spb + 4)
+        worksheet.merge_range(0, 0, 0, max_col, title_text, title_fmt)
 
         # Write Section Headers
-        worksheet.merge_range(1, 0, 1, spb, "COLUMN 1 (Left)", left_hdr_fmt)
-        worksheet.write(1, spb + 1, "", empty_fmt)
-        worksheet.merge_range(1, spb + 2, 1, 2 * spb + 2, "COLUMN 2 (Middle)", mid_hdr_fmt)
-        worksheet.write(1, 2 * spb + 3, "", empty_fmt)
-        worksheet.merge_range(1, 2 * spb + 4, 1, 3 * spb + 4, "COLUMN 3 (Right)", right_hdr_fmt)
+        worksheet.merge_range(1, 0, 1, display_spb, "COLUMN 1 (Left)", left_hdr_fmt)
+        worksheet.write(1, display_spb + 1, "", empty_fmt)
+        worksheet.merge_range(1, display_spb + 2, 1, 2 * display_spb + 2, "COLUMN 2 (Middle)", mid_hdr_fmt)
+        
+        if not is_lab:
+            worksheet.write(1, 2 * display_spb + 3, "", empty_fmt)
+            worksheet.merge_range(1, 2 * display_spb + 4, 1, 3 * display_spb + 4, "COLUMN 3 (Right)", right_hdr_fmt)
+
+        def write_cell(row_idx, base_col, i_idx, max_count, b_num):
+            if i_idx < max_count:
+                worksheet.write(row_idx, base_col, f"B{b_num}", label_fmt)
+                for d_pos in range(1, display_spb + 1):
+                    # Check if this d_pos is a visually empty spacer
+                    is_empty = False
+                    pos = d_pos
+                    if is_lab:
+                        if d_pos % 2 == 0:
+                            is_empty = True
+                        else:
+                            pos = (d_pos + 1) // 2
+                    elif spb == 2:
+                        if d_pos == 2:
+                            is_empty = True
+                        elif d_pos == 3:
+                            pos = 2
+                            
+                    if is_empty:
+                        worksheet.write(row_idx, base_col + d_pos, "---", empty_fmt)
+                    else:
+                        a = alloc_map.get((b_num, pos))
+                        if a:
+                            subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
+                            text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
+                            worksheet.write(row_idx, base_col + d_pos, text_val, get_seat_format(a.student.branch if a.student else None))
+                        else:
+                            worksheet.write(row_idx, base_col + d_pos, "---", empty_fmt)
+            else:
+                worksheet.write(row_idx, base_col, "", empty_fmt)
+                for d_pos in range(1, display_spb + 1):
+                    worksheet.write(row_idx, base_col + d_pos, "", empty_fmt)
 
         # Write data rows
         for i in range(max_benches):
@@ -1260,61 +1309,16 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
             worksheet.set_row(row_idx, 36)
 
             # LEFT
-            b_left = i + 1
-            if b_left <= L:
-                worksheet.write(row_idx, 0, f"B{b_left}", label_fmt)
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_left, pos))
-                    if a:
-                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
-                        worksheet.write(row_idx, pos, text_val, get_seat_format(a.student.branch if a.student else None))
-                    else:
-                        worksheet.write(row_idx, pos, "---", empty_fmt)
-            else:
-                worksheet.write(row_idx, 0, "", empty_fmt)
-                for pos in range(1, spb + 1):
-                    worksheet.write(row_idx, pos, "", empty_fmt)
-
-            # Spacer 1
-            worksheet.write(row_idx, spb + 1, "", empty_fmt)
-
+            write_cell(row_idx, 0, i, L, i + 1)
+            worksheet.write(row_idx, display_spb + 1, "", empty_fmt) # Spacer 1
+            
             # MIDDLE
-            b_mid = L + i + 1
-            if i < M:
-                worksheet.write(row_idx, spb + 2, f"B{b_mid}", label_fmt)
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_mid, pos))
-                    if a:
-                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
-                        worksheet.write(row_idx, spb + 2 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
-                    else:
-                        worksheet.write(row_idx, spb + 2 + pos, "---", empty_fmt)
-            else:
-                worksheet.write(row_idx, spb + 2, "", empty_fmt)
-                for pos in range(1, spb + 1):
-                    worksheet.write(row_idx, spb + 2 + pos, "", empty_fmt)
-
-            # Spacer 2
-            worksheet.write(row_idx, 2 * spb + 3, "", empty_fmt)
-
+            write_cell(row_idx, display_spb + 2, i, M, L + i + 1)
+            
             # RIGHT
-            b_right = L + M + i + 1
-            if i < R:
-                worksheet.write(row_idx, 2 * spb + 4, f"B{b_right}", label_fmt)
-                for pos in range(1, spb + 1):
-                    a = alloc_map.get((b_right, pos))
-                    if a:
-                        subj_text = '' if global_mode else (a.exam.subject if a.exam else '')
-                        text_val = f"{a.usn}\n{subj_text}" if subj_text else f"{a.usn}"
-                        worksheet.write(row_idx, 2 * spb + 4 + pos, text_val, get_seat_format(a.student.branch if a.student else None))
-                    else:
-                        worksheet.write(row_idx, 2 * spb + 4 + pos, "---", empty_fmt)
-            else:
-                worksheet.write(row_idx, 2 * spb + 4, "", empty_fmt)
-                for pos in range(1, spb + 1):
-                    worksheet.write(row_idx, 2 * spb + 4 + pos, "", empty_fmt)
+            if not is_lab:
+                worksheet.write(row_idx, 2 * display_spb + 3, "", empty_fmt) # Spacer 2
+                write_cell(row_idx, 2 * display_spb + 4, i, R, L + M + i + 1)
 
     workbook.close()
     output.seek(0)
