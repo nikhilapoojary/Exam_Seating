@@ -69,13 +69,13 @@ def upload_students():
         except ValueError:
             return jsonify({"success": False, "error": "Semester must be a number"}), 400
 
-        df = pd.read_excel(file)
-        
+        try:
+            df = pd.read_excel(file)
+        except Exception as e:
+            return jsonify({"success": False, "error": f"Failed to read Excel file: {str(e)}"}), 400
+            
         if len(df.columns) < 2:
-            return jsonify({
-                "success": False, 
-                "error": "Excel file must contain at least two columns for USN and Name"
-            }), 400
+            return jsonify({"success": False, "error": "Excel file must contain at least two columns for USN and Name"}), 400
 
         cols = df.columns.astype(str).str.lower().str.strip().tolist()
         df.columns = cols
@@ -89,26 +89,28 @@ def upload_students():
             elif not name_col and any(k in c for k in ['name', 'student']):
                 name_col = c
                 
-        if not usn_col:
-            usn_col = cols[0]
-        if not name_col:
-            name_col = cols[1] if cols[0] == usn_col else cols[0]
+        if not usn_col or not name_col:
+            return jsonify({"success": False, "error": "Missing column: Could not detect 'usn' and 'name' columns in the uploaded file."}), 400
 
         df.rename(columns={usn_col: 'usn', name_col: 'name'}, inplace=True)
 
         inserted_count = 0
         skipped_count = 0
         
-        existing_usns = {s.usn for s in Student.query.all()}
+        # MySQL unique constraints are case-insensitive by default.
+        existing_usns = {s.usn.upper() for s in Student.query.all()}
 
         for _, row in df.iterrows():
+            if pd.isna(row['usn']) or pd.isna(row['name']):
+                continue
+                
             usn = str(row['usn']).strip()
             name = str(row['name']).strip()
             
-            if pd.isna(usn) or not usn or str(usn) == 'nan':
+            if not usn or str(usn).lower() == 'nan':
                 continue
                 
-            if usn in existing_usns:
+            if usn.upper() in existing_usns:
                 skipped_count += 1
                 continue
                 
@@ -119,7 +121,7 @@ def upload_students():
                 branch=branch
             )
             db.session.add(new_student)
-            existing_usns.add(usn)
+            existing_usns.add(usn.upper())
             inserted_count += 1
 
         db.session.commit()
@@ -133,8 +135,9 @@ def upload_students():
     except Exception as e:
         db.session.rollback()
         import logging
-        logging.error(f"Error: {str(e)}", exc_info=True)
-        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+        logging.error(f"Error in upload_students: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": f"An internal server error occurred: {str(e)}"}), 500
+
 
 
 @students_bp.route('/api/students/<usn>', methods=['DELETE'])
@@ -893,14 +896,15 @@ def generate_allocation():
                 student_details[s.usn] = (exam.id, exam.subject)
                 group_to_subject[group_key] = exam.subject
         
-        success, message, allocations_to_save, _ = compute_allocations(
+        success, message, allocations_to_save, _, extra_seats = compute_allocations(
             students_by_group, student_details, group_to_subject, session, mix_sems
         )
         
         if not success:
             return jsonify({
                 "success": False,
-                "error": message
+                "error": message,
+                "extra_seats": extra_seats
             }), 400
             
         # Delete any existing seating allocations for this session's exams
@@ -1784,14 +1788,15 @@ def generate_all_allocations():
             group_to_subject[group_key].add(f"{exam.date}_{exam.session}_{exam.subject}")
             
         from allocation_logic import compute_allocations
-        success, message, _, student_to_seat = compute_allocations(
+        success, message, _, student_to_seat, extra_seats = compute_allocations(
             students_by_group, student_details, group_to_subject, "GLOBAL", mix_sems
         )
         
         if not success:
             return jsonify({
                 "success": False,
-                "error": message
+                "error": message,
+                "extra_seats": extra_seats
             }), 400
                         
         # 3. Clear all allocations

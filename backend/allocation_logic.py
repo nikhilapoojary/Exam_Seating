@@ -143,6 +143,6 @@ def compute_allocations(students_by_group, student_details, group_to_subject, se
 
     remaining = sum(len(lst) for lst in students_by_group.values())
     if remaining > 0:
-        return False, f"All remaining students have the same exam, causing middle seats to be left empty. {remaining} extra seats are required. You must add more rooms/benches or mix exams.", [], {}
+        return False, f"All remaining students have the same exam, causing middle seats to be left empty. {remaining} extra seats are required. You must add more rooms/benches or mix exams.", [], {}, remaining
         
-    return True, f"Seating arrangement generated successfully.", allocations_to_save, student_to_seat
+    return True, f"Seating arrangement generated successfully.", allocations_to_save, student_to_seat, 0

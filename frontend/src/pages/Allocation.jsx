@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Row, Col, Select, Button, message, Popconfirm, Tag, Spin, Empty, Alert, Tabs, Modal, Statistic, Input } from 'antd';
-import { ThunderboltOutlined, FilePdfOutlined, FileWordOutlined, DeleteOutlined, SearchOutlined } from '@ant-design/icons';
+import { Card, Row, Col, Select, Button, message, Popconfirm, Tag, Spin, Empty, Alert, Tabs, Modal, Statistic, Input, Typography } from 'antd';
+import { ThunderboltOutlined, FilePdfOutlined, FileWordOutlined, DeleteOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 
@@ -27,6 +27,8 @@ const Allocation = () => {
   const [searchUsn, setSearchUsn] = useState('');
 
   const [isErrorModalVisible, setIsErrorModalVisible] = useState(false);
+  const [extraSeatsModalVisible, setExtraSeatsModalVisible] = useState(false);
+  const [extraSeatsCount, setExtraSeatsCount] = useState(0);
   const [errorModalContent, setErrorModalContent] = useState({ students: 0, available: 0 });
   const [otherError, setOtherError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -148,7 +150,7 @@ const Allocation = () => {
           fetchAllocations(selectedSession);
           fetchAllSessions();
         } else {
-          handleGenerationError(res.data.error);
+          handleGenerationError(res.data.error, res.data.extra_seats);
         }
       } else {
         const res = await API.post('/api/allocation/generate_all', { mix_sems: mixSems });
@@ -163,24 +165,28 @@ const Allocation = () => {
           fetchAllSessions();
           fetchGlobalPattern();
         } else {
-          handleGenerationError(res.data.error);
+          handleGenerationError(res.data.error, res.data.extra_seats);
         }
       }
     } catch (err) {
       const errorMsg = err.response?.data?.error || 'Generation failed';
-      handleGenerationError(errorMsg);
+      const extraSeats = err.response?.data?.extra_seats;
+      handleGenerationError(errorMsg, extraSeats);
     } finally {
       setGenerating(false);
     }
   };
 
-  const handleGenerationError = (errorMsg) => {
+  const handleGenerationError = (errorMsg, extraSeats) => {
     const match = errorMsg.match(/Students:\s*(\d+),\s*Available:\s*(\d+)/i);
     if (match) {
       const x = parseInt(match[1], 10);
       const y = parseInt(match[2], 10);
       setErrorModalContent({ students: x, available: y });
       setIsErrorModalVisible(true);
+    } else if (extraSeats !== undefined && extraSeats > 0) {
+      setExtraSeatsCount(extraSeats);
+      setExtraSeatsModalVisible(true);
     } else {
       setOtherError(errorMsg);
     }
@@ -777,6 +783,43 @@ const Allocation = () => {
       </Spin>
 
       <Modal
+        centered
+        footer={null}
+        width={480}
+        open={extraSeatsModalVisible}
+        onCancel={() => setExtraSeatsModalVisible(false)}
+      >
+        <div style={{ textAlign: 'center', padding: '20px 0' }}>
+          <div style={{ 
+            width: 64, height: 64, borderRadius: '50%', background: '#fff1f0', 
+            display: 'flex', alignItems: 'center', justifyContent: 'center', 
+            margin: '0 auto 16px' 
+          }}>
+            <WarningOutlined style={{ fontSize: 32, color: '#ff4d4f' }} />
+          </div>
+          <Typography.Title level={4} style={{ fontWeight: 600, marginTop: 0 }}>
+            Not Enough Seats Available
+          </Typography.Title>
+          <div style={{ fontSize: 15, color: '#595959', lineHeight: 1.6, marginBottom: 24 }}>
+            All remaining students have the same exam, so middle seats would be left empty.{' '}
+            <strong style={{ color: '#ff4d4f' }}>{extraSeatsCount}</strong> extra seats are required. Add more rooms/benches or mix exams.
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 12 }}>
+            <Button size="large" onClick={() => setExtraSeatsModalVisible(false)}>
+              Close
+            </Button>
+            <Button size="large" type="primary" danger onClick={() => {
+              setExtraSeatsModalVisible(false);
+              navigate('/classrooms');
+            }}>
+              Go to Classrooms
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        centered
         title={<span style={{ color: '#ff4d4f', fontSize: 18, fontWeight: 'bold' }}>⚠️ Not Enough Seats!</span>}
         open={isErrorModalVisible}
         onCancel={() => setIsErrorModalVisible(false)}
