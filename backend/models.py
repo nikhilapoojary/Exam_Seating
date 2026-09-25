@@ -10,6 +10,10 @@ class Student(db.Model):
     sem    = db.Column(db.Integer)
     branch = db.Column(db.String(50))
 
+    def __init__(self, **kwargs):
+        super(Student, self).__init__(**kwargs)
+
+
     def to_dict(self):
         return {
             'usn':    self.usn,
@@ -27,6 +31,10 @@ class Teacher(db.Model):
     email      = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
 
+    def __init__(self, **kwargs):
+        super(Teacher, self).__init__(**kwargs)
+
+
     def to_dict(self):
         return {
             'teacher_id': self.teacher_id,
@@ -42,6 +50,10 @@ class Admin(db.Model):
     email         = db.Column(db.String(100), unique=True, nullable=True)
     username      = db.Column(db.String(100), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
+
+    def __init__(self, **kwargs):
+        super(Admin, self).__init__(**kwargs)
+
 
     def to_dict(self):
         return {
@@ -62,6 +74,10 @@ class Classroom(db.Model):
     right_benches   = db.Column(db.Integer, default=6)
 
     seats = db.relationship('Seat', backref='classroom', cascade='all, delete')
+
+    def __init__(self, **kwargs):
+        super(Classroom, self).__init__(**kwargs)
+
 
     @property
     def total_benches(self):
@@ -97,6 +113,10 @@ class Exam(db.Model):
 
     teacher = db.relationship('Teacher')
 
+    def __init__(self, **kwargs):
+        super(Exam, self).__init__(**kwargs)
+
+
     def to_dict(self):
         return {
             'id':         self.id,
@@ -116,6 +136,10 @@ class Seat(db.Model):
     room_id       = db.Column(db.Integer, db.ForeignKey('CLASSROOM.room_id'))
     bench_number  = db.Column(db.Integer, nullable=False)
     seat_position = db.Column(db.Integer)
+
+    def __init__(self, **kwargs):
+        super(Seat, self).__init__(**kwargs)
+
 
     def to_dict(self):
         return {
@@ -137,6 +161,10 @@ class SeatingAllocation(db.Model):
     student = db.relationship('Student')
     seat    = db.relationship('Seat')
     exam    = db.relationship('Exam')
+
+    def __init__(self, **kwargs):
+        super(SeatingAllocation, self).__init__(**kwargs)
+
 
     def to_dict(self):
         return {
@@ -164,6 +192,10 @@ class InvigilationDuty(db.Model):
     teacher = db.relationship('Teacher')
     room = db.relationship('Classroom')
 
+    def __init__(self, **kwargs):
+        super(InvigilationDuty, self).__init__(**kwargs)
+
+
     def to_dict(self):
         return {
             'id': self.id,
@@ -172,4 +204,22 @@ class InvigilationDuty(db.Model):
             'room_id': self.room_id,
             'room_number': self.room.room_number if self.room else '',
             'session_key': self.session_key
+        }
+
+
+class TeacherLogin(db.Model):
+    __tablename__ = 'TEACHER_LOGIN'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    username = db.Column(db.String(100), unique=True, nullable=False)
+    password_hash = db.Column(db.String(255), nullable=False)
+
+    def __init__(self, **kwargs):
+        super(TeacherLogin, self).__init__(**kwargs)
+
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'username': self.username
         }

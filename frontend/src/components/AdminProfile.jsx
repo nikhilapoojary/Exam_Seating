@@ -38,10 +38,10 @@ export default function AdminProfile({ open, onClose }) {
 
   const fetchTeachers = async () => {
     try {
-      const res = await API.get('/api/teachers');
+      const res = await API.get('/api/auth/teacher-logins');
       setTeachers(res.data);
     } catch (err) {
-      message.error('Failed to fetch teachers');
+      message.error('Failed to fetch teacher logins');
     }
   };
 
@@ -64,37 +64,37 @@ export default function AdminProfile({ open, onClose }) {
     setLoading(true);
     try {
       if (editingTeacher) {
-        const res = await API.put(`/api/teachers/${editingTeacher.teacher_id}`, values);
+        const res = await API.put(`/api/auth/teacher-logins/${editingTeacher.id}`, values);
         if (res.data.success) {
-          message.success('Teacher updated successfully');
+          message.success('Teacher login updated successfully');
           setEditingTeacher(null);
           teacherForm.resetFields();
           fetchTeachers();
         }
       } else {
-        const res = await API.post('/api/teachers', values);
+        const res = await API.post('/api/auth/teacher-logins', values);
         if (res.data.success) {
-          message.success('Teacher added successfully');
+          message.success('Teacher login added successfully');
           teacherForm.resetFields();
           fetchTeachers();
         }
       }
     } catch (err) {
-      message.error(err.response?.data?.error || 'Failed to save teacher');
+      message.error(err.response?.data?.error || 'Failed to save teacher login');
     } finally {
       setLoading(false);
     }
   };
 
-  const deleteTeacher = async (teacher_id) => {
+  const deleteTeacher = async (id) => {
     try {
-      const res = await API.delete(`/api/teachers/${teacher_id}`);
+      const res = await API.delete(`/api/auth/teacher-logins/${id}`);
       if (res.data.success) {
-        message.success('Teacher deleted successfully');
+        message.success('Teacher login deleted successfully');
         fetchTeachers();
       }
     } catch (err) {
-      message.error(err.response?.data?.error || 'Failed to delete teacher');
+      message.error(err.response?.data?.error || 'Failed to delete teacher login');
     }
   };
 
@@ -132,17 +132,14 @@ export default function AdminProfile({ open, onClose }) {
           </Form>
         </Tabs.TabPane>
 
-        <Tabs.TabPane tab="Manage Teachers" key="2">
+        <Tabs.TabPane tab="Teacher Portal Logins" key="2">
           <div style={{ marginBottom: 20 }}>
             <h4 style={{ margin: 0, marginBottom: 10 }}>
-              {editingTeacher ? `Edit Teacher: ${editingTeacher.name}` : 'Add New Teacher'}
+              {editingTeacher ? `Edit Login: ${editingTeacher.username}` : 'Add New Teacher Login'}
             </h4>
             <Form form={teacherForm} layout="vertical" onFinish={addTeacher}>
-              <Form.Item name="name" rules={[{ required: true, message: 'Required' }]} style={{ marginBottom: 12 }}>
-                <Input placeholder="Teacher Name" />
-              </Form.Item>
-              <Form.Item name="email" rules={[{ required: true, message: 'Username is required' }]} style={{ marginBottom: 12 }}>
-                <Input placeholder="Teacher Username / Email" />
+              <Form.Item name="username" rules={[{ required: true, message: 'Username is required' }]} style={{ marginBottom: 12 }}>
+                <Input placeholder="Teacher Username" />
               </Form.Item>
               <Form.Item name="password" rules={[{ required: !editingTeacher, message: 'Required' }]} style={{ marginBottom: 12 }}>
                 <Input.Password placeholder={editingTeacher ? "New Password (leave blank to keep current)" : "Password"} />
@@ -163,7 +160,7 @@ export default function AdminProfile({ open, onClose }) {
             </Form>
           </div>
           
-          <h4>Existing Teachers</h4>
+          <h4>Existing Logins</h4>
           <List
             size="small"
             bordered
@@ -178,14 +175,14 @@ export default function AdminProfile({ open, onClose }) {
                     icon={<EditOutlined />}
                     onClick={() => {
                       setEditingTeacher(t);
-                      teacherForm.setFieldsValue({ name: t.name, email: t.email, password: '' });
+                      teacherForm.setFieldsValue({ username: t.username, password: '' });
                     }}
                   >
                     Edit
                   </Button>,
                   <Popconfirm
-                    title="Are you sure you want to delete this teacher?"
-                    onConfirm={() => deleteTeacher(t.teacher_id)}
+                    title="Are you sure you want to delete this login?"
+                    onConfirm={() => deleteTeacher(t.id)}
                     okText="Yes"
                     cancelText="No"
                   >
@@ -194,8 +191,7 @@ export default function AdminProfile({ open, onClose }) {
                 ]}
               >
                 <List.Item.Meta
-                  title={t.name}
-                  description={t.email}
+                  title={t.username}
                 />
               </List.Item>
             )}

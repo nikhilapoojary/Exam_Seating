@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from models import db, Admin, Teacher
+from models import db, Admin, Teacher, TeacherLogin
 from auth_utils import verify_password, hash_password, login_required, admin_required
 import jwt
 import datetime
@@ -36,11 +36,11 @@ def login():
             return jsonify({"success": True, "token": token, "role": "admin", "name": user.username}), 200
 
         else:  # teacher
-            user = Teacher.query.filter_by(email=username).first()
+            user = TeacherLogin.query.filter_by(username=username).first()
             if not user or not verify_password(password, user.password_hash):
                 return jsonify({"success": False, "error": "Invalid credentials"}), 401
-            token = generate_token(user.teacher_id, 'teacher')
-            return jsonify({"success": True, "token": token, "role": "teacher", "name": user.name}), 200
+            token = generate_token(user.id, 'teacher')
+            return jsonify({"success": True, "token": token, "role": "teacher", "name": "Teacher"}), 200
 
     except Exception as e:
         import logging
@@ -67,7 +67,7 @@ def change_password():
         if role == 'admin':
             user = Admin.query.get(user_id)
         else:
-            user = Teacher.query.get(user_id)
+            user = TeacherLogin.query.get(user_id)
 
         if not user:
             return jsonify({"success": False, "error": "User not found"}), 404
@@ -166,4 +166,81 @@ def admin_profile():
         db.session.rollback()
         import logging
         logging.error(f"Error updating admin profile: {str(e)}", exc_info=True)
-        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+
+@auth_bp.route('/api/auth/teacher-logins', methods=['GET'])
+@admin_required
+def get_teacher_logins():
+    from models import TeacherLogin
+    logins = TeacherLogin.query.all()
+    return jsonify([t.to_dict() for t in logins]), 200
+
+@auth_bp.route('/api/auth/teacher-logins', methods=['POST'])
+@admin_required
+def add_teacher_login():
+    from models import TeacherLogin
+    try:
+        data = request.get_json()
+        username = data.get('username', '').strip()
+        password = data.get('password', '')
+
+        if not username or not password:
+            return jsonify({"success": False, "error": "Username and password are required"}), 400
+
+        if TeacherLogin.query.filter_by(username=username).first():
+            return jsonify({"success": False, "error": "Username already exists"}), 400
+
+        new_login = TeacherLogin(username=username, password_hash=hash_password(password))
+        db.session.add(new_login)
+        db.session.commit()
+        return jsonify({"success": True, "message": "Teacher login added successfully"}), 201
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": "Failed to add teacher login"}), 500
+
+@auth_bp.route('/api/auth/teacher-logins/<int:id>', methods=['PUT'])
+@admin_required
+def update_teacher_login(id):
+    from models import TeacherLogin
+    try:
+        data = request.get_json()
+        username = data.get('username', '').strip()
+        password = data.get('password', '')
+
+        login_acc = TeacherLogin.query.get(id)
+        if not login_acc:
+            return jsonify({"success": False, "error": "Teacher login not found"}), 404
+
+        if username:
+            existing = TeacherLogin.query.filter(TeacherLogin.username == username, TeacherLogin.id != id).first()
+            if existing:
+                return jsonify({"success": False, "error": "Username already in use"}), 400
+            login_acc.username = username
+        
+        if password:
+            if len(password) < 6:
+                return jsonify({"success": False, "error": "Password must be at least 6 characters"}), 400
+            login_acc.password_hash = hash_password(password)
+
+        db.session.commit()
+        return jsonify({"success": True, "message": "Teacher login updated successfully"}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": "Failed to update teacher login"}), 500
+
+@auth_bp.route('/api/auth/teacher-logins/<int:id>', methods=['DELETE'])
+@admin_required
+def delete_teacher_login(id):
+    from models import TeacherLogin
+    try:
+        login_acc = TeacherLogin.query.get(id)
+        if not login_acc:
+            return jsonify({"success": False, "error": "Teacher login not found"}), 404
+
+        db.session.delete(login_acc)
+        db.session.commit()
+        return jsonify({"success": True, "message": "Teacher login deleted successfully"}), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "error": "Failed to delete teacher login"}), 500
+
