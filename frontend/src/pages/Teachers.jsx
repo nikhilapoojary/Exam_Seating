@@ -6,7 +6,7 @@ import axios from 'axios';
 const { Title, Text } = Typography;
 const { Dragger } = Upload;
 
-const API = axios.create({ baseURL: 'http://localhost:5000' });
+const API = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000' });
 API.interceptors.request.use((config) => {
   const token = sessionStorage.getItem('authToken');
   if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -162,7 +162,8 @@ export default function Teachers() {
       return;
     }
     const timestamp = Date.now();
-    window.open(`http://localhost:5000/api/reports/invigilation/pdf?session_key=${sessionKey}&t=${timestamp}`, '_blank');
+    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+    window.open(`${API_URL}/api/reports/invigilation/pdf?session_key=${sessionKey}&t=${timestamp}`, '_blank');
   };
 
   const handleDownloadWord = () => {
@@ -172,7 +173,8 @@ export default function Teachers() {
       return;
     }
     const timestamp = Date.now();
-    window.open(`http://localhost:5000/api/reports/invigilation/word?session_key=${sessionKey}&t=${timestamp}`, '_blank');
+    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+    window.open(`${API_URL}/api/reports/invigilation/word?session_key=${sessionKey}&t=${timestamp}`, '_blank');
   };
 
   const handleDeleteTeacher = async (teacherId) => {
@@ -208,7 +210,7 @@ export default function Teachers() {
   const uploadProps = {
     name: 'file',
     multiple: false,
-    action: 'http://localhost:5000/api/teachers/upload',
+    action: `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api/teachers/upload`,
     headers: {
       Authorization: `Bearer ${sessionStorage.getItem('authToken')}`,
     },

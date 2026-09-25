@@ -16,7 +16,7 @@ app.config.from_object(Config)
 
 limiter.init_app(app)
 
-CORS(app, origins=["http://localhost:5173"])
+CORS(app)
 db.init_app(app)
 
 with app.app_context():
