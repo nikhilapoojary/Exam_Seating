@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from models import db, Admin, Teacher
-from auth_utils import verify_password, hash_password, login_required
+from auth_utils import verify_password, hash_password, login_required, admin_required
 import jwt
 import datetime
 from flask import current_app
@@ -109,12 +109,11 @@ def register_admin():
             return jsonify({"success": False, "error": "Email already exists"}), 400
 
         # Create new admin
-        new_admin = Admin(
-            fullname=fullname,
-            email=email,
-            username=username,
-            password_hash=hash_password(password)
-        )
+        new_admin = Admin()
+        new_admin.fullname = fullname
+        new_admin.email = email
+        new_admin.username = username
+        new_admin.password_hash = hash_password(password)
         db.session.add(new_admin)
         db.session.commit()
 
@@ -126,4 +125,45 @@ def register_admin():
         db.session.rollback()
         import logging
         logging.error(f"Error registering admin: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+
+@auth_bp.route('/api/auth/admin/profile', methods=['GET', 'PUT'])
+@admin_required
+def admin_profile():
+    admin = Admin.query.get(request.user_id)
+    if not admin:
+        return jsonify({"success": False, "error": "Admin not found"}), 404
+        
+    if request.method == 'GET':
+        return jsonify({
+            "success": True, 
+            "profile": {
+                "fullname": admin.fullname,
+                "email": admin.email,
+                "username": admin.username
+            }
+        })
+        
+    # PUT request
+    try:
+        data = request.get_json()
+        if 'fullname' in data:
+            admin.fullname = data['fullname']
+        if 'email' in data:
+            # Check if email is used by another admin
+            existing = Admin.query.filter(Admin.email == data['email'], Admin.admin_id != admin.admin_id).first()
+            if existing:
+                return jsonify({"success": False, "error": "Email already in use"}), 400
+            admin.email = data['email']
+        if 'password' in data and data['password']:
+            if len(data['password']) < 8:
+                return jsonify({"success": False, "error": "Password must be at least 8 characters"}), 400
+            admin.password_hash = hash_password(data['password'])
+            
+        db.session.commit()
+        return jsonify({"success": True, "message": "Profile updated successfully"})
+    except Exception as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"Error updating admin profile: {str(e)}", exc_info=True)
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500

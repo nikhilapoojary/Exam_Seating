@@ -22,6 +22,96 @@ def get_teachers():
     teachers = Teacher.query.all()
     return jsonify([t.to_dict() for t in teachers]), 200
 
+@teachers_bp.route('/api/teachers', methods=['POST'])
+@admin_required
+def add_teacher():
+    try:
+        data = request.get_json()
+        name = data.get('name', '').strip()
+        email = data.get('email', '').strip()
+        password = data.get('password', '')
+
+        if not name or not email or not password:
+            return jsonify({"success": False, "error": "Name, email, and password are required"}), 400
+
+        if Teacher.query.filter_by(email=email).first():
+            return jsonify({"success": False, "error": "Teacher with this email already exists"}), 400
+
+        new_teacher = Teacher()
+        new_teacher.name = name
+        new_teacher.email = email
+        new_teacher.password_hash = hash_password(password)
+        
+        db.session.add(new_teacher)
+        db.session.commit()
+        
+        return jsonify({"success": True, "message": "Teacher added successfully", "teacher": new_teacher.to_dict()}), 201
+    except Exception as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"Error adding teacher: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to add teacher"}), 500
+
+@teachers_bp.route('/api/teachers/<int:teacher_id>/password', methods=['PUT'])
+@admin_required
+def update_teacher_password(teacher_id):
+    try:
+        data = request.get_json()
+        new_password = data.get('password', '')
+        
+        if not new_password or len(new_password) < 6:
+            return jsonify({"success": False, "error": "Password must be at least 6 characters"}), 400
+            
+        teacher = Teacher.query.get(teacher_id)
+        if not teacher:
+            return jsonify({"success": False, "error": "Teacher not found"}), 404
+            
+        teacher.password_hash = hash_password(new_password)
+        db.session.commit()
+        
+        return jsonify({"success": True, "message": "Teacher password updated successfully"}), 200
+    except Exception as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"Error updating teacher password: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to update teacher password"}), 500
+
+@teachers_bp.route('/api/teachers/<int:teacher_id>', methods=['PUT'])
+@admin_required
+def update_teacher_details(teacher_id):
+    try:
+        data = request.get_json()
+        name = data.get('name', '').strip()
+        email = data.get('email', '').strip()
+        password = data.get('password', '')
+        
+        teacher = Teacher.query.get(teacher_id)
+        if not teacher:
+            return jsonify({"success": False, "error": "Teacher not found"}), 404
+            
+        if name:
+            teacher.name = name
+        if email:
+            existing = Teacher.query.filter(Teacher.email == email, Teacher.teacher_id != teacher_id).first()
+            if existing:
+                return jsonify({"success": False, "error": "Username/Email already in use"}), 400
+            teacher.email = email
+            
+        if password:
+            if len(password) < 6:
+                return jsonify({"success": False, "error": "Password must be at least 6 characters"}), 400
+            teacher.password_hash = hash_password(password)
+            
+        db.session.commit()
+        return jsonify({"success": True, "message": "Teacher updated successfully"}), 200
+    except Exception as e:
+        db.session.rollback()
+        import logging
+        logging.error(f"Error updating teacher details: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to update teacher"}), 500
+
+
+
 @teachers_bp.route('/api/teachers/all', methods=['DELETE'])
 @admin_required
 def delete_all_teachers():
