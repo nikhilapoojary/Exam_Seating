@@ -182,6 +182,8 @@ def upload_teachers():
         init_col = orig_cols[1] if len(orig_cols) > 1 else None
         email_col = orig_cols[2] if len(orig_cols) > 2 else None
             
+        existing_emails = {t.email for t in Teacher.query.with_entities(Teacher.email).all()}
+        default_hash = hash_password('password123')
         added_count = 0
         for _, row in df.iterrows():
             if pd.isna(row[name_col]):
@@ -199,14 +201,14 @@ def upload_teachers():
                 continue
                 
             # Check if teacher exists
-            existing = Teacher.query.filter_by(email=email).first()
-            if not existing:
+            if email not in existing_emails:
                 teacher = Teacher(
                     name=name,
                     email=email,
-                    password_hash=hash_password('password123')  # Default password, hashed
+                    password_hash=default_hash  # Use pre-computed hash
                 )
                 db.session.add(teacher)
+                existing_emails.add(email)
                 added_count += 1
                 
         db.session.commit()

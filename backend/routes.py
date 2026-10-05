@@ -249,6 +249,7 @@ def upload_classrooms():
         skipped_rooms = []
         existing_room_numbers = {c.room_number for c in Classroom.query.all()}
 
+        new_classrooms = []
         for _, row in df.iterrows():
             room_number = str(row['room_number']).strip()
             if not room_number or room_number == 'nan':
@@ -283,19 +284,27 @@ def upload_classrooms():
                 middle_benches=middle,
                 right_benches=right
             )
-            db.session.add(classroom)
-            db.session.flush()
-
-            for bench_num in range(1, total_benches + 1):
-                for position in range(1, spb + 1):
-                    db.session.add(Seat(
-                        room_id=classroom.room_id,
-                        bench_number=bench_num,
-                        seat_position=position
-                    ))
-
+            new_classrooms.append(classroom)
             existing_room_numbers.add(room_number)
             added_count += 1
+
+        db.session.add_all(new_classrooms)
+        db.session.flush()
+
+        seat_mappings = []
+        for classroom in new_classrooms:
+            total_benches = (classroom.left_benches or 0) + (classroom.middle_benches or 0) + (classroom.right_benches or 0)
+            for bench_num in range(1, total_benches + 1):
+                for position in range(1, classroom.seats_per_bench + 1):
+                    seat_mappings.append({
+                        "room_id": classroom.room_id,
+                        "bench_number": bench_num,
+                        "seat_position": position
+                    })
+        
+        if seat_mappings:
+            from sqlalchemy import insert
+            db.session.execute(insert(Seat), seat_mappings)
 
         db.session.commit()
 
