@@ -70,7 +70,9 @@ def upload_students():
             return jsonify({"success": False, "error": "Semester must be a number"}), 400
 
         try:
-            df = pd.read_excel(file)
+            file_content = file.read()
+            import io
+            df = pd.read_excel(io.BytesIO(file_content))
         except Exception as e:
             return jsonify({"success": False, "error": f"Failed to read Excel file: {str(e)}"}), 400
             
@@ -223,7 +225,9 @@ def upload_classrooms():
         if not file.filename.endswith('.xlsx'):
             return jsonify({"success": False, "error": "Only .xlsx files are allowed"}), 400
 
-        df = pd.read_excel(file)
+        file_content = file.read()
+        import io
+        df = pd.read_excel(io.BytesIO(file_content))
         
         if len(df.columns) < 5:
             return jsonify({
@@ -614,7 +618,9 @@ def upload_timetable():
             return jsonify({"success": False, "error": "Only .xlsx files allowed"}), 400
 
         # Read Excel with pandas, no header assumption
-        df = pd.read_excel(file, header=None)
+        file_content = file.read()
+        import io
+        df = pd.read_excel(io.BytesIO(file_content), header=None)
         
         inserted = 0
 

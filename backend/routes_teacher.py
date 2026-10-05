@@ -170,8 +170,9 @@ def upload_teachers():
         is_valid, error_msg = is_valid_excel_file(file)
         if not is_valid:
             return jsonify({"success": False, "error": error_msg}), 400
-            
-        df = pd.read_excel(file)
+        file_content = file.read()
+        import io
+        df = pd.read_excel(io.BytesIO(file_content))
         
         if len(df.columns) < 1:
             return jsonify({"success": False, "error": "Excel must contain at least one column for Teacher Name"}), 400
