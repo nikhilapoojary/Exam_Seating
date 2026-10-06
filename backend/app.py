@@ -34,6 +34,10 @@ app.register_blueprint(teachers_bp)
 app.register_blueprint(invigilation_bp)
 app.register_blueprint(auth_bp)
 
+@app.route('/health', methods=['GET'])
+def health():
+    return {"status": "Backend is running"}, 200
+
 @app.route('/api/test')
 def test():
     try:
