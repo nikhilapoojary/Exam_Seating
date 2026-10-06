@@ -1625,7 +1625,7 @@ def download_all_sessions_pdf():
 
 def get_global_session_keys():
     # Helper to find the largest group of sessions that share the exact same seating pattern
-    session_allocs = db.session.query(Exam.date, Exam.session, SeatingAllocation.usn, SeatingAllocation.seat_id).join(Exam).all()
+    session_allocs = db.session.query(Exam.date, Exam.session, SeatingAllocation.usn, SeatingAllocation.seat_id).join(Exam, SeatingAllocation.exam_id == Exam.id).all()
     
     from collections import defaultdict
     session_to_allocs = defaultdict(set)
