@@ -1266,31 +1266,15 @@ function LandingPage() {
       </Space>
 
       <Modal
-        title={authModal.role === 'admin' ? (isSignUp ? 'Admin Sign Up' : 'Admin Login') : 'Teacher Login'}
+        title={authModal.role === 'admin' ? 'Admin Login' : 'Teacher Login'}
         open={authModal.visible}
         onOk={handleAuth}
         onCancel={() => setAuthModal({ visible: false, role: null })}
-        okText={isSignUp ? "Sign Up" : "Login"}
+        okText="Login"
         destroyOnClose
       >
         <Space direction="vertical" style={{ width: '100%', marginTop: 16 }}>
-          {authModal.role === 'admin' && isSignUp && (
-            <>
-              <Input
-                size="large"
-                placeholder="Full Name"
-                value={fullname}
-                onChange={(e) => setFullname(e.target.value)}
-              />
-              <Input
-                size="large"
-                placeholder="Email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </>
-          )}
+          {/* Removed Full Name and Email fields for Sign Up */}
           <Input
             size="large"
             placeholder="Username"
@@ -1306,19 +1290,7 @@ function LandingPage() {
             onChange={(e) => setPassword(e.target.value)}
             onPressEnter={handleAuth}
           />
-          {authModal.role === 'admin' && (
-            <div style={{ textAlign: 'center', marginTop: 8 }}>
-              {isSignUp ? (
-                <Text type="secondary">
-                  Already have an account? <a onClick={() => setIsSignUp(false)}>Log In</a>
-                </Text>
-              ) : (
-                <Text type="secondary">
-                  New Admin? <a onClick={() => setIsSignUp(true)}>Sign Up</a>
-                </Text>
-              )}
-            </div>
-          )}
+          {/* Removed Admin Sign Up Toggle */}
         </Space>
       </Modal>
     </div>

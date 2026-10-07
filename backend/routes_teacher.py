@@ -400,16 +400,23 @@ def download_invigilation_pdf():
             room_no = d.room.room_number if d.room else 'Unknown'
             rooms_set.add(room_no)
             
-            teacher_name = d.teacher.name if d.teacher else 'Unknown'
-            teacher_email = d.teacher.email if d.teacher else ''
+            raw_name = d.teacher.name if d.teacher else 'Unknown'
+            raw_email = d.teacher.email.split('@')[0] if (d.teacher and d.teacher.email) else ''
             
-            initials = 'UKN'
-            if teacher_email:
-                initials = teacher_email.split('@')[0].upper()
+            if 0 < len(raw_name) <= 4 and len(raw_email) > 4:
+                initials = raw_name.upper()
+                full_name = raw_email.upper()
+            elif 0 < len(raw_email) <= 4 and len(raw_name) > 4:
+                initials = raw_email.upper()
+                full_name = raw_name.upper()
             else:
-                initials = "".join([part[0].upper() for part in teacher_name.split() if part])[:3]
+                clean_name = raw_name.upper().replace('DR. ', '').replace('DR ', '').replace('MR. ', '').replace('MR ', '').replace('MS. ', '').replace('MS ', '')
+                initials = "".join([part[0].upper() for part in clean_name.split() if part])[:3]
+                if not initials:
+                    initials = 'UKN'
+                full_name = raw_name.upper()
                 
-            teachers_map[initials] = teacher_name
+            teachers_map[initials] = full_name
             
             if sess_str == 'FN' or sess_str == 'MN':
                 fn_data[formatted_date][room_no] = initials
@@ -532,16 +539,20 @@ def download_invigilation_pdf():
         staff_list = sorted([(k, v) for k, v in teachers_map.items()], key=lambda x: x[0])
         staff_table_data = [["INIT", "NAME", "INIT", "NAME", "INIT", "NAME"]]
         
+        staff_style = ParagraphStyle(name='StaffName', fontSize=9, fontName='Helvetica')
         for i in range(0, len(staff_list), 3):
             row = []
             for j in range(3):
                 if i + j < len(staff_list):
-                    row.extend([staff_list[i+j][0], staff_list[i+j][1]])
+                    row.extend([
+                        staff_list[i+j][0], 
+                        Paragraph(staff_list[i+j][1], staff_style)
+                    ])
                 else:
                     row.extend(["", ""])
             staff_table_data.append(row)
             
-        staff_t = Table(staff_table_data, colWidths=[40, 110, 40, 110, 40, 110])
+        staff_t = Table(staff_table_data, colWidths=[40, 138, 40, 138, 40, 138])
         staff_t.setStyle(TableStyle([
             ('ALIGN', (0, 0), (-1, -1), 'LEFT'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -624,16 +635,23 @@ def download_invigilation_word():
             room_no = d.room.room_number if d.room else 'Unknown'
             rooms_set.add(room_no)
             
-            teacher_name = d.teacher.name if d.teacher else 'Unknown'
-            teacher_email = d.teacher.email if d.teacher else ''
+            raw_name = d.teacher.name if d.teacher else 'Unknown'
+            raw_email = d.teacher.email.split('@')[0] if (d.teacher and d.teacher.email) else ''
             
-            initials = 'UKN'
-            if teacher_email:
-                initials = teacher_email.split('@')[0].upper()
+            if 0 < len(raw_name) <= 4 and len(raw_email) > 4:
+                initials = raw_name.upper()
+                full_name = raw_email.upper()
+            elif 0 < len(raw_email) <= 4 and len(raw_name) > 4:
+                initials = raw_email.upper()
+                full_name = raw_name.upper()
             else:
-                initials = "".join([part[0].upper() for part in teacher_name.split() if part])[:3]
+                clean_name = raw_name.upper().replace('DR. ', '').replace('DR ', '').replace('MR. ', '').replace('MR ', '').replace('MS. ', '').replace('MS ', '')
+                initials = "".join([part[0].upper() for part in clean_name.split() if part])[:3]
+                if not initials:
+                    initials = 'UKN'
+                full_name = raw_name.upper()
                 
-            teachers_map[initials] = teacher_name
+            teachers_map[initials] = full_name
             
             if sess_str == 'FN' or sess_str == 'MN':
                 fn_data[formatted_date][room_no] = initials

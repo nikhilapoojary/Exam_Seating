@@ -1458,7 +1458,7 @@ def append_session_pdf_story(date_str, session, allocations, story, styles, glob
         sorted_sections = sorted(section_allocs.keys())
         
         for sec_name in sorted_sections:
-            usns = sorted([a.usn for a in section_allocs[sec_name]])
+            usns = sorted(list(set([a.usn for a in section_allocs[sec_name]])))
             if not usns: continue
             min_usn = usns[0]
             max_usn = usns[-1]
@@ -1909,6 +1909,7 @@ def get_student_seating(usn):
             return jsonify({"message": "No seating allocation found for this USN"}), 404
             
         results = []
+        seen_exams = set()
         for alloc in allocations:
             if not alloc.seat or not alloc.exam or not alloc.student:
                 continue
@@ -1955,6 +1956,12 @@ def get_student_seating(usn):
             
             # Format date
             date_str = exam.date.strftime('%d-%m-%Y') if exam.date else ''
+            
+            # Create a unique key for deduplication
+            unique_key = (exam.subject, date_str, session_str)
+            if unique_key in seen_exams:
+                continue
+            seen_exams.add(unique_key)
             
             results.append({
                 "student_name": student.name,

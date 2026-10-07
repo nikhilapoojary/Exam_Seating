@@ -86,47 +86,6 @@ def change_password():
         logging.error(f"Error: {str(e)}", exc_info=True)
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
-@auth_bp.route('/api/auth/register', methods=['POST'])
-def register_admin():
-    try:
-        data = request.get_json()
-        fullname = data.get('fullname', '').strip()
-        email = data.get('email', '').strip()
-        username = data.get('username', '').strip()
-        password = data.get('password', '')
-
-        if not fullname or not email or not username or not password:
-            return jsonify({"success": False, "error": "All fields are required"}), 400
-
-        if len(password) < 8:
-            return jsonify({"success": False, "error": "Password must be at least 8 characters"}), 400
-
-        # Check if username or email already exists
-        if Admin.query.filter_by(username=username).first():
-            return jsonify({"success": False, "error": "Username already exists"}), 400
-            
-        if Admin.query.filter_by(email=email).first():
-            return jsonify({"success": False, "error": "Email already exists"}), 400
-
-        # Create new admin
-        new_admin = Admin()
-        new_admin.fullname = fullname
-        new_admin.email = email
-        new_admin.username = username
-        new_admin.password_hash = hash_password(password)
-        db.session.add(new_admin)
-        db.session.commit()
-
-        # Log them in automatically
-        token = generate_token(new_admin.admin_id, 'admin')
-        return jsonify({"success": True, "message": "Admin registered successfully", "token": token, "role": "admin", "name": new_admin.username}), 201
-
-    except Exception as e:
-        db.session.rollback()
-        import logging
-        logging.error(f"Error registering admin: {str(e)}", exc_info=True)
-        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
-
 @auth_bp.route('/api/auth/admin/profile', methods=['GET', 'PUT'])
 @admin_required
 def admin_profile():
@@ -243,4 +202,5 @@ def delete_teacher_login(id):
     except Exception as e:
         db.session.rollback()
         return jsonify({"success": False, "error": "Failed to delete teacher login"}), 500
+
 
