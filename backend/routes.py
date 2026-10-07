@@ -1,4 +1,5 @@
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 from flask import Blueprint, request, jsonify, send_file
 from models import db, Student, Teacher, Classroom, Exam, Seat, SeatingAllocation
 from auth_utils import admin_required
@@ -977,7 +978,7 @@ def get_session_allocation():
         date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
 
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == date_val, Exam.session == session)\
             .all()
 
@@ -1351,7 +1352,7 @@ def download_session_excel():
         date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
 
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == date_val, Exam.session == session)\
             .all()
 
@@ -1506,7 +1507,7 @@ def download_session_pdf():
         date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
 
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == date_val, Exam.session == session)\
             .all()
 
@@ -1555,7 +1556,7 @@ def download_all_sessions_excel():
         target_date, target_session = global_keys[0]
         
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == target_date, Exam.session == target_session)\
             .all()
 
@@ -1585,7 +1586,7 @@ def download_all_sessions_pdf():
         target_date, target_session = global_keys[0]
         
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == target_date, Exam.session == target_session)\
             .all()
 
@@ -1732,7 +1733,7 @@ def get_global_pattern():
         target_date, target_session = global_keys[0]
         
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == target_date, Exam.session == target_session)\
             .all()
 
@@ -2167,7 +2168,7 @@ def download_session_word():
         date_val = datetime.strptime(date_str, '%Y-%m-%d').date()
 
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == date_val, Exam.session == session)\
             .all()
 
@@ -2198,7 +2199,7 @@ def download_all_sessions_word():
         target_date, target_session = global_keys[0]
         
         allocations = SeatingAllocation.query\
-            .join(Exam, SeatingAllocation.exam_id == Exam.id)\
+            .join(Exam, SeatingAllocation.exam_id == Exam.id).options(joinedload(SeatingAllocation.student), joinedload(SeatingAllocation.seat).joinedload(Seat.classroom), joinedload(SeatingAllocation.exam))\
             .filter(Exam.date == target_date, Exam.session == target_session)\
             .all()
 
