@@ -272,9 +272,22 @@ def allocate_invigilation():
         allocations = []
         
         for s_key in target_sessions:
+            assigned_teachers_for_session = set()
             for room_id in session_rooms[s_key]:
-                # Pick teacher with minimum duties
-                best_teacher_id = min(duty_counts, key=duty_counts.get)
+                # Get teachers not yet assigned to this session
+                available_teachers = {
+                    tid: count for tid, count in duty_counts.items() 
+                    if tid not in assigned_teachers_for_session
+                }
+                
+                if not available_teachers:
+                    return jsonify({
+                        "success": False, 
+                        "error": f"Not enough teachers for session {s_key}. Need {len(session_rooms[s_key])}, but only have {len(teachers)}."
+                    }), 400
+                
+                # Pick available teacher with minimum total duties
+                best_teacher_id = min(available_teachers, key=available_teachers.get)
                 
                 duty = InvigilationDuty(
                     teacher_id=best_teacher_id,
@@ -285,6 +298,7 @@ def allocate_invigilation():
                 db.session.add(duty)
                 
                 duty_counts[best_teacher_id] += 1
+                assigned_teachers_for_session.add(best_teacher_id)
                 
         db.session.commit()
         return jsonify({"success": True, "message": f"Allocated {len(allocations)} invigilators across {len(target_sessions)} session(s)."})
@@ -293,7 +307,7 @@ def allocate_invigilation():
         db.session.rollback()
         import logging
         logging.error(f"Error: {str(e)}", exc_info=True)
-        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+        return jsonify({"success": False, "error": f"An internal server error occurred: {str(e)}"}), 500
 
 @invigilation_bp.route('/api/invigilation', methods=['GET'])
 def get_invigilation():
