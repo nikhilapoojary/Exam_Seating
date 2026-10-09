@@ -16,13 +16,19 @@ app.config.from_object(Config)
 
 limiter.init_app(app)
 
-# Allow frontend applications
-CORS(app, origins=[
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "https://automaticseatingarrangement.netlify.app",
-    "https://automaticexamseating.netlify.app"
-])
+CORS(app, resources={
+    r"/*": {
+        "origins": [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "https://automaticseatingarrangement.netlify.app",
+            "https://automaticexamseating.netlify.app"
+        ],
+        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        "allow_headers": ["Content-Type", "Authorization"],
+        "supports_credentials": True
+    }
+})
 
 db.init_app(app)
 
