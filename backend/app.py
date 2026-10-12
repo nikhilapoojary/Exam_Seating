@@ -1,4 +1,4 @@
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from config import Config
 from extensions import limiter
@@ -16,7 +16,38 @@ app.config.from_object(Config)
 
 limiter.init_app(app)
 
-CORS(app)
+# Support both local frontend and deployed Netlify domains
+ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://automaticseatingarrangement.netlify.app",
+    "https://automaticexamseating.netlify.app"
+]
+
+CORS(app, resources={
+    r"/*": {
+        "origins": ALLOWED_ORIGINS + [r"^https:\/\/.*\.netlify\.app$"],
+        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+        "allow_headers": ["Content-Type", "Authorization", "X-Requested-With"],
+        "supports_credentials": True
+    }
+})
+
+@app.after_request
+def add_cors_headers(response):
+    origin = request.headers.get('Origin')
+    if origin and (
+        'localhost' in origin or 
+        '127.0.0.1' in origin or 
+        'netlify.app' in origin or
+        origin in ALLOWED_ORIGINS
+    ):
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Access-Control-Allow-Credentials'] = 'true'
+        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, PUT, DELETE, OPTIONS, PATCH'
+        response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization, X-Requested-With'
+    return response
+
 db.init_app(app)
 
 with app.app_context():
