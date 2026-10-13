@@ -1787,25 +1787,58 @@ def generate_all_allocations():
         data = request.get_json()
         mix_sems = data.get('mix_sems', True)
         
-        # 1. Fetch all students
-        students = Student.query.all()
+        # 1. Fetch all scheduled exams first
+        all_exams = Exam.query.all()
+        if not all_exams:
+            return jsonify({"success": False, "error": "No exams found in the database. Please create exams first."}), 400
+
+        # Match students to exams across all exams
+        exam_to_students = defaultdict(list)
+        matched_student_usns = set()
+
+        for exam in all_exams:
+            st_list = Student.query.filter_by(sem=exam.sem, branch=exam.branch).all()
+            for s in st_list:
+                exam_to_students[exam.id].append(s)
+                matched_student_usns.add(s.usn)
+
+        # Fallback matching for unmatched branches if needed within the same semester
+        all_sems = set(e.sem for e in all_exams if e.sem is not None)
+        unmatched_students = Student.query.filter(
+            Student.sem.in_(all_sems),
+            ~Student.usn.in_(matched_student_usns)
+        ).all()
+        unmatched_exams = [e for e in all_exams if len(exam_to_students[e.id]) == 0]
+        if unmatched_students and unmatched_exams:
+            unmatched_by_branch = defaultdict(list)
+            for s in unmatched_students:
+                unmatched_by_branch[s.branch].append(s)
+            for branch, st_list in unmatched_by_branch.items():
+                sem_val = st_list[0].sem
+                target_exam = next((e for e in unmatched_exams if e.sem == sem_val), unmatched_exams[0])
+                for s in st_list:
+                    exam_to_students[target_exam.id].append(s)
+                    matched_student_usns.add(s.usn)
+
+        students = Student.query.filter(Student.usn.in_(matched_student_usns)).all() if matched_student_usns else []
         if not students:
-            return jsonify({"success": False, "error": "No students found in the database."}), 400
+            return jsonify({"success": False, "error": "No students found matching the scheduled exams."}), 400
             
         # 2. Group students for generate_all
         students_by_group = defaultdict(list)
         student_details = {} # usn -> (dummy_exam_id, dummy_subject)
         group_to_subject = defaultdict(set)
         
-        for s in students:
-            group_key = (s.sem, s.branch)
-            students_by_group[group_key].append(s)
-            student_details[s.usn] = (None, None) 
-            
-        all_exams = Exam.query.all()
+        seen_usns = set()
         for exam in all_exams:
-            group_key = (exam.sem, exam.branch)
-            group_to_subject[group_key].add(f"{exam.date}_{exam.session}_{exam.subject}")
+            st_list = exam_to_students[exam.id]
+            for s in st_list:
+                group_key = (s.sem, s.branch)
+                if s.usn not in seen_usns:
+                    students_by_group[group_key].append(s)
+                    student_details[s.usn] = (None, None)
+                    seen_usns.add(s.usn)
+                group_to_subject[group_key].add(f"{exam.date}_{exam.session}_{exam.subject}")
             
         from allocation_logic import compute_allocations
         success, message, _, student_to_seat, extra_seats = compute_allocations(
@@ -1826,7 +1859,7 @@ def generate_all_allocations():
         # 4. Map students to their exams
         allocations_to_save = []
         for exam in all_exams:
-            st_list = Student.query.filter_by(sem=exam.sem, branch=exam.branch).all()
+            st_list = exam_to_students[exam.id]
             for s in st_list:
                 if s.usn in student_to_seat:
                     allocations_to_save.append(SeatingAllocation(
