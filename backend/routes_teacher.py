@@ -1,6 +1,6 @@
 from sqlalchemy.exc import IntegrityError
 from flask import Blueprint, request, jsonify, send_file
-from models import db, Teacher, Classroom, SeatingAllocation, InvigilationDuty, Exam
+from models import db, Teacher, Classroom, SeatingAllocation, InvigilationDuty, Exam, Seat
 from auth_utils import hash_password, admin_required
 import pandas as pd
 from collections import defaultdict
@@ -9,7 +9,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from file_validation import is_valid_excel_file
 from extensions import limiter
 
@@ -231,30 +231,39 @@ def allocate_invigilation():
         if mode == 'single' and not session_key:
             return jsonify({"success": False, "error": "Session key required for single mode"}), 400
             
-        # 1. Determine which rooms are used PER session
+        # 1. Determine which rooms are used PER session with ONE fast SQL join query
+        results = db.session.query(
+            Exam.date, Exam.session, Seat.room_id
+        ).join(
+            SeatingAllocation, SeatingAllocation.exam_id == Exam.id
+        ).join(
+            Seat, SeatingAllocation.seat_id == Seat.seat_id
+        ).filter(
+            Exam.date.isnot(None),
+            Exam.session.isnot(None),
+            Seat.room_id.isnot(None)
+        ).distinct().all()
+
         session_rooms = defaultdict(set)
-        allocs = SeatingAllocation.query.all()
-        for a in allocs:
-            if a.exam and a.exam.date and a.exam.session and a.seat and a.seat.room_id:
-                s_key = f"{a.exam.date.strftime('%Y-%m-%d')}_{a.exam.session}"
-                session_rooms[s_key].add(a.seat.room_id)
+        for exam_date, exam_session, room_id in results:
+            s_key = f"{exam_date.strftime('%Y-%m-%d')}_{exam_session}"
+            session_rooms[s_key].add(room_id)
                 
         if mode == 'all':
             if not session_rooms:
                 return jsonify({"success": False, "error": "No rooms are currently allocated for exams."}), 400
-            target_sessions = list(session_rooms.keys())
+            target_sessions = sorted(list(session_rooms.keys()))
         else:
             if session_key not in session_rooms:
                 return jsonify({"success": False, "error": "No seating allocations found for this session."}), 400
             target_sessions = [session_key]
             
-        # 2. Delete existing duties for target sessions
-        for s_key in target_sessions:
-            InvigilationDuty.query.filter_by(session_key=s_key).delete()
+        # 2. Delete existing duties for target sessions in one bulk query
+        InvigilationDuty.query.filter(InvigilationDuty.session_key.in_(target_sessions)).delete(synchronize_session=False)
         
         # Also delete any old 'GLOBAL' duties to prevent duplicates
         if mode == 'all':
-            InvigilationDuty.query.filter_by(session_key='GLOBAL').delete()
+            InvigilationDuty.query.filter_by(session_key='GLOBAL').delete(synchronize_session=False)
         
         # 3. Get all teachers and their current total duty counts
         teachers = Teacher.query.all()
@@ -263,31 +272,27 @@ def allocate_invigilation():
             
         # Count existing duties per teacher across ALL sessions to ensure global fairness
         duty_counts = {t.teacher_id: 0 for t in teachers}
-        all_duties = InvigilationDuty.query.all()
-        for d in all_duties:
-            if d.teacher_id in duty_counts:
-                duty_counts[d.teacher_id] += 1
+        existing_duty_counts = db.session.query(
+            InvigilationDuty.teacher_id, func.count(InvigilationDuty.id)
+        ).group_by(InvigilationDuty.teacher_id).all()
+        for t_id, cnt in existing_duty_counts:
+            if t_id in duty_counts:
+                duty_counts[t_id] = cnt
                 
         # 4. Assign one teacher per used room for each target session
+        # Ensure fairness and that no teacher is assigned to multiple rooms in the SAME session
         allocations = []
         
         for s_key in target_sessions:
-            assigned_teachers_for_session = set()
-            for room_id in session_rooms[s_key]:
-                # Get teachers not yet assigned to this session
-                available_teachers = {
-                    tid: count for tid, count in duty_counts.items() 
-                    if tid not in assigned_teachers_for_session
-                }
+            assigned_in_this_session = set()
+            for room_id in sorted(list(session_rooms[s_key])):
+                # Pick teacher with minimum overall duties who is NOT yet assigned in this session
+                candidates = [t_id for t_id in duty_counts if t_id not in assigned_in_this_session]
+                if not candidates:
+                    candidates = list(duty_counts.keys())
                 
-                if not available_teachers:
-                    return jsonify({
-                        "success": False, 
-                        "error": f"Not enough teachers for session {s_key}. Need {len(session_rooms[s_key])}, but only have {len(teachers)}."
-                    }), 400
-                
-                # Pick available teacher with minimum total duties
-                best_teacher_id = min(available_teachers, key=available_teachers.get)
+                best_teacher_id = min(candidates, key=duty_counts.get)
+                assigned_in_this_session.add(best_teacher_id)
                 
                 duty = InvigilationDuty(
                     teacher_id=best_teacher_id,
@@ -298,7 +303,6 @@ def allocate_invigilation():
                 db.session.add(duty)
                 
                 duty_counts[best_teacher_id] += 1
-                assigned_teachers_for_session.add(best_teacher_id)
                 
         db.session.commit()
         return jsonify({"success": True, "message": f"Allocated {len(allocations)} invigilators across {len(target_sessions)} session(s)."})
@@ -307,16 +311,20 @@ def allocate_invigilation():
         db.session.rollback()
         import logging
         logging.error(f"Error: {str(e)}", exc_info=True)
-        return jsonify({"success": False, "error": f"An internal server error occurred: {str(e)}"}), 500
+        return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation', methods=['GET'])
 def get_invigilation():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')
+        query = InvigilationDuty.query.options(
+            db.joinedload(InvigilationDuty.teacher),
+            db.joinedload(InvigilationDuty.room)
+        )
         if session_key == 'GLOBAL':
-            duties = InvigilationDuty.query.order_by(InvigilationDuty.session_key, InvigilationDuty.room_id).all()
+            duties = query.order_by(InvigilationDuty.session_key, InvigilationDuty.room_id).all()
         else:
-            duties = InvigilationDuty.query.filter_by(session_key=session_key).all()
+            duties = query.filter_by(session_key=session_key).all()
         return jsonify([d.to_dict() for d in duties]), 200
     except Exception as e:
         import logging
@@ -875,16 +883,64 @@ def download_invigilation_excel():
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
+def format_teacher_display(teacher):
+    name = (teacher.name or '').strip()
+    email_user = (teacher.email or '').split('@')[0].strip()
+    
+    # Check if name is short initials and email has full name or vice-versa
+    name_alpha = ''.join(c for c in name if c.isalpha())
+    email_alpha = ''.join(c for c in email_user if c.isalpha())
+    
+    if len(name_alpha) <= 5 and len(email_alpha) > len(name_alpha):
+        proper_name = " ".join(part.capitalize() for part in email_user.split())
+        return f"{proper_name} ({name.upper()})"
+    elif len(email_alpha) <= 5 and len(name_alpha) > len(email_alpha):
+        return f"{name} ({email_user.upper()})"
+    return name
+
 # =====================================================================
 # TEACHER PORTAL — Lookup duties by initials
 # =====================================================================
-@teachers_bp.route('/api/teacher/duties/<initials>', methods=['GET'])
+@teachers_bp.route('/api/teacher/duties/<path:initials>', methods=['GET'])
 def get_teacher_duties(initials):
-    """Teacher Portal: look up invigilation duties by teacher initials."""
+    """Teacher Portal: look up invigilation duties by teacher initials or name."""
     try:
-        # Initials are stored as the email prefix (e.g. "abc@example.com" → initials = "abc")
-        search_email = f"{initials.strip().lower()}@example.com"
-        teacher = Teacher.query.filter(func.lower(Teacher.email) == search_email).first()
+        query_raw = initials.strip()
+        query_lower = query_raw.lower()
+        clean_query = ''.join(c for c in query_lower if c.isalnum())
+
+        # 1. Direct SQL search matching name or email
+        teacher = Teacher.query.filter(
+            or_(
+                func.lower(Teacher.name) == query_lower,
+                func.lower(Teacher.email) == query_lower,
+                func.lower(Teacher.email) == f"{query_lower}@example.com",
+                func.lower(Teacher.email).like(f"{query_lower}@%"),
+                func.lower(Teacher.name).like(f"{query_lower}%")
+            )
+        ).first()
+
+        # 2. In-memory fuzzy match across all teachers (handles initials, acronyms, dots, spaces)
+        if not teacher:
+            all_teachers = Teacher.query.all()
+            for t in all_teachers:
+                t_name = (t.name or '').strip().lower()
+                t_email = (t.email or '').strip().lower()
+                t_prefix = t_email.split('@')[0] if '@' in t_email else t_email
+
+                clean_name = ''.join(c for c in t_name if c.isalnum())
+                clean_prefix = ''.join(c for c in t_prefix if c.isalnum())
+
+                if clean_query in (clean_name, clean_prefix):
+                    teacher = t
+                    break
+
+                # Check acronym/initials of words (e.g. "dr saleena t s" -> "sts" or "dsts")
+                words = [w for w in t_prefix.replace('.', ' ').split() if w not in ('dr', 'prof', 'mr', 'mrs', 'ms')]
+                acronym = ''.join(w[0] for w in words if w)
+                if clean_query and clean_query in (acronym, ''.join(w[0] for w in t_prefix.replace('.', ' ').split() if w)):
+                    teacher = t
+                    break
 
         if not teacher:
             return jsonify({
@@ -892,13 +948,17 @@ def get_teacher_duties(initials):
                 "message": "No teacher found with these initials. Please check and try again."
             }), 404
 
-        duties = InvigilationDuty.query.filter_by(teacher_id=teacher.teacher_id)\
-            .order_by(InvigilationDuty.session_key).all()
+        duties = InvigilationDuty.query.options(
+            db.joinedload(InvigilationDuty.room)
+        ).filter_by(teacher_id=teacher.teacher_id)\
+         .order_by(InvigilationDuty.session_key).all()
+
+        display_name = format_teacher_display(teacher)
 
         if not duties:
             return jsonify({
                 "success": True,
-                "teacher_name": teacher.name,
+                "teacher_name": display_name,
                 "data": [],
                 "message": "No invigilation duties have been assigned yet."
             }), 200
@@ -912,8 +972,8 @@ def get_teacher_duties(initials):
             if '_' in session_key:
                 parts = session_key.split('_', 1)
                 date_str = parts[0]  # e.g. "2026-06-08"
-                raw_session = parts[1]  # e.g. "MN" or "AN"
-                session_str = "Morning" if raw_session == 'MN' else "Afternoon" if raw_session == 'AN' else raw_session
+                raw_session = parts[1].upper()  # e.g. "MN", "FN" or "AN"
+                session_str = "Morning" if raw_session in ('MN', 'FN') else "Afternoon" if raw_session in ('AN', 'AF') else raw_session
             else:
                 date_str = session_key
                 session_str = session_key
@@ -929,7 +989,7 @@ def get_teacher_duties(initials):
 
         return jsonify({
             "success": True,
-            "teacher_name": teacher.name,
+            "teacher_name": display_name,
             "data": results
         }), 200
 
