@@ -158,6 +158,50 @@ def delete_teacher(teacher_id):
         logging.error(f"Error: {str(e)}", exc_info=True)
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
+@teachers_bp.route('/api/teachers/template', methods=['GET'])
+def download_teacher_template():
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, Border, Side
+        import io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Teachers"
+
+        headers = ["Faculty Name", "Initial"]
+        ws.append(headers)
+
+        header_side = Side(style='thin', color='000000')
+        header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
+        header_font = Font(name='Calibri', size=11, bold=True)
+
+        ws.row_dimensions[1].height = 24
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = header_border
+
+        ws.column_dimensions['A'].width = 30
+        ws.column_dimensions['B'].width = 16
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name='teacher_template.xlsx'
+        )
+    except Exception as e:
+        import logging
+        logging.error(f"Error generating teacher template: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to generate teacher template"}), 500
+
+
 @teachers_bp.route('/api/teachers/upload', methods=['POST'])
 @limiter.limit('5 per minute')
 @admin_required

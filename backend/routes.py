@@ -45,6 +45,53 @@ def get_students():
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 
+@students_bp.route('/api/students/template', methods=['GET'])
+def download_student_template():
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, Border, Side
+        import io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Students"
+
+        # Headers exactly matching screenshot
+        ws['A1'] = "USN"
+        ws['B1'] = "Student Name"
+
+        header_side = Side(style='thin', color='000000')
+        header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
+        header_font = Font(name='Calibri', size=11, bold=True)
+
+        ws.row_dimensions[1].height = 24
+        ws['A1'].font = header_font
+        ws['A1'].alignment = Alignment(horizontal='center', vertical='center')
+        ws['A1'].border = header_border
+
+        ws['B1'].font = header_font
+        ws['B1'].alignment = Alignment(horizontal='center', vertical='center')
+        ws['B1'].border = header_border
+
+        ws.column_dimensions['A'].width = 18
+        ws.column_dimensions['B'].width = 30
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name='student_template.xlsx'
+        )
+    except Exception as e:
+        import logging
+        logging.error(f"Error generating template: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to generate Excel template"}), 500
+
+
 @students_bp.route('/api/students/upload', methods=['POST'])
 @limiter.limit('5 per minute')
 @admin_required
@@ -209,6 +256,53 @@ def get_classrooms():
         import logging
         logging.error(f"Error: {str(e)}", exc_info=True)
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
+
+
+@classrooms_bp.route('/api/classrooms/template', methods=['GET'])
+def download_classroom_template():
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, Border, Side
+        import io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Classrooms"
+
+        headers = ["Room no", "Benches in row 1", "Benches in row 2", "Benches in row 3", "No of students per bench"]
+        ws.append(headers)
+
+        header_side = Side(style='thin', color='000000')
+        header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
+        header_font = Font(name='Calibri', size=11, bold=True)
+
+        ws.row_dimensions[1].height = 24
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = header_border
+
+        ws.column_dimensions['A'].width = 16
+        ws.column_dimensions['B'].width = 20
+        ws.column_dimensions['C'].width = 20
+        ws.column_dimensions['D'].width = 20
+        ws.column_dimensions['E'].width = 26
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name='classroom_template.xlsx'
+        )
+    except Exception as e:
+        import logging
+        logging.error(f"Error generating classroom template: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to generate classroom template"}), 500
 
 
 @classrooms_bp.route('/api/classrooms/upload', methods=['POST'])
@@ -613,6 +707,51 @@ def parse_subjects_cell(cell_value):
                 })
                 
     return results
+
+
+@exams_bp.route('/api/exams/template', methods=['GET'])
+def download_exam_template():
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, Alignment, Border, Side
+        import io
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Timetable"
+
+        headers = ["Date & Day", "9:30 am-11:00 am", "2.30 pm-4:00 pm"]
+        ws.append(headers)
+
+        header_side = Side(style='thin', color='000000')
+        header_border = Border(left=header_side, right=header_side, top=header_side, bottom=header_side)
+        header_font = Font(name='Calibri', size=11, bold=True)
+
+        ws.row_dimensions[1].height = 24
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+            cell.border = header_border
+
+        ws.column_dimensions['A'].width = 22
+        ws.column_dimensions['B'].width = 35
+        ws.column_dimensions['C'].width = 35
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        return send_file(
+            output,
+            mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            as_attachment=True,
+            download_name='exam_timetable_template.xlsx'
+        )
+    except Exception as e:
+        import logging
+        logging.error(f"Error generating exam template: {str(e)}", exc_info=True)
+        return jsonify({"success": False, "error": "Failed to generate exam template"}), 500
 
 
 @exams_bp.route('/api/exams/upload', methods=['POST'])
@@ -2005,7 +2144,10 @@ def get_student_seating(usn):
                 "room_number": classroom.room_number,
                 "bench_column": bench_column,
                 "seat_label": seat_label,
-                "pos_label": pos_label
+                "pos_label": pos_label,
+                "raw_date": exam.date.strftime('%Y-%m-%d') if exam.date else '',
+                "raw_session": exam.session or 'FN',
+                "room_id": classroom.room_id
             })
             
         if not results:
