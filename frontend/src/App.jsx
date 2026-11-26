@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import axios from 'axios'
+import * as XLSX from 'xlsx'
 import {
   Layout, Menu, Typography, Card, Col, Row, Statistic, Alert, Table,
   Upload, Button, message, Popconfirm, Tag, Space, Form, Input,
@@ -186,6 +187,39 @@ function Classrooms() {
     }
   }
 
+  const handleDownloadTemplate = () => {
+    try {
+      const headers = ['Room no', 'Benches in row 1', 'Benches in row 2', 'Benches in row 3', 'No of students per bench']
+      const ws = XLSX.utils.aoa_to_sheet([headers])
+      ws['!cols'] = [
+        { wch: 16 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 26 }
+      ]
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Classrooms')
+      XLSX.writeFile(wb, 'classroom_template.xlsx')
+      message.success('Excel template downloaded successfully')
+    } catch (err) {
+      console.error(err)
+      API.get('/api/classrooms/template', { responseType: 'blob' })
+        .then(res => {
+          const url = window.URL.createObjectURL(new Blob([res.data]))
+          const link = document.createElement('a')
+          link.href = url
+          link.setAttribute('download', 'classroom_template.xlsx')
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.URL.revokeObjectURL(url)
+          message.success('Excel template downloaded successfully')
+        })
+        .catch(() => message.error('Failed to download Excel template'))
+    }
+  }
+
   const handleAdd = async (values) => {
     setSubmitting(true)
     try {
@@ -333,11 +367,20 @@ function Classrooms() {
             type="info"
             showIcon
           />
-          <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
-            <Button icon={<UploadOutlined />} loading={uploading} type="primary">
-              {uploading ? 'Uploading...' : 'Upload Classrooms Excel'}
+          <Space wrap>
+            <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
+              <Button icon={<UploadOutlined />} loading={uploading} type="primary">
+                {uploading ? 'Uploading...' : 'Upload Classrooms Excel'}
+              </Button>
+            </Upload>
+            <Button
+              icon={<FileExcelOutlined />}
+              onClick={handleDownloadTemplate}
+              style={{ color: '#52c41a', borderColor: '#52c41a' }}
+            >
+              Excel Template
             </Button>
-          </Upload>
+          </Space>
         </Space>
       </Card>
 
@@ -588,6 +631,37 @@ function Exams() {
     }
   }
 
+  const handleDownloadTemplate = () => {
+    try {
+      const headers = ['Date & Day', '9:30 am-11:00 am', '2.30 pm-4:00 pm']
+      const ws = XLSX.utils.aoa_to_sheet([headers])
+      ws['!cols'] = [
+        { wch: 22 },
+        { wch: 35 },
+        { wch: 35 }
+      ]
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Timetable')
+      XLSX.writeFile(wb, 'exam_timetable_template.xlsx')
+      message.success('Excel template downloaded successfully')
+    } catch (err) {
+      console.error(err)
+      API.get('/api/exams/template', { responseType: 'blob' })
+        .then(res => {
+          const url = window.URL.createObjectURL(new Blob([res.data]))
+          const link = document.createElement('a')
+          link.href = url
+          link.setAttribute('download', 'exam_timetable_template.xlsx')
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.URL.revokeObjectURL(url)
+          message.success('Excel template downloaded successfully')
+        })
+        .catch(() => message.error('Failed to download Excel template'))
+    }
+  }
+
   const handleAdd = async (values) => {
     setSubmitting(true)
     try {
@@ -742,11 +816,20 @@ function Exams() {
             type="info"
             showIcon
           />
-          <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
-            <Button icon={<UploadOutlined />} loading={uploading} type="primary">
-              {uploading ? 'Uploading...' : 'Upload Timetable Excel'}
+          <Space wrap>
+            <Upload accept=".xlsx" showUploadList={false} customRequest={handleUpload}>
+              <Button icon={<UploadOutlined />} loading={uploading} type="primary">
+                {uploading ? 'Uploading...' : 'Upload Timetable Excel'}
+              </Button>
+            </Upload>
+            <Button
+              icon={<FileExcelOutlined />}
+              onClick={handleDownloadTemplate}
+              style={{ color: '#52c41a', borderColor: '#52c41a' }}
+            >
+              Excel Template
             </Button>
-          </Upload>
+          </Space>
         </Space>
       </Card>
 

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Card, Select, Button, Upload, Table, Tag, Space, message, Input, Divider, Popconfirm, Typography, Row, Col, Avatar, Drawer } from 'antd';
-import { UploadOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, UserOutlined } from '@ant-design/icons';
+import { UploadOutlined, DeleteOutlined, PlusOutlined, SearchOutlined, UserOutlined, FileExcelOutlined, DownloadOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 
 const API = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000' });
 API.interceptors.request.use((config) => {
@@ -37,6 +38,7 @@ const Students = () => {
   
   const [isDrawerVisible, setIsDrawerVisible] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState(null);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   const inputRef = useRef(null);
 
@@ -97,6 +99,34 @@ const Students = () => {
       setTimeout(() => {
         inputRef.current?.focus();
       }, 0);
+    }
+  };
+
+  const handleDownloadTemplate = () => {
+    try {
+      const ws = XLSX.utils.aoa_to_sheet([['USN', 'Student Name']]);
+      ws['!cols'] = [{ wch: 18 }, { wch: 32 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Students');
+      XLSX.writeFile(wb, 'student_template.xlsx');
+      message.success('Excel template downloaded successfully');
+    } catch (err) {
+      console.error('Local template error, attempting API download', err);
+      API.get('/api/students/template', { responseType: 'blob' })
+        .then(res => {
+          const url = window.URL.createObjectURL(new Blob([res.data]));
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', 'student_template.xlsx');
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          window.URL.revokeObjectURL(url);
+          message.success('Excel template downloaded successfully');
+        })
+        .catch(() => {
+          message.error('Failed to download Excel template');
+        });
     }
   };
 
@@ -311,6 +341,14 @@ const Students = () => {
               disabled={!selectedBranch || !selectedSem || fileList.length === 0}
             >
               Upload
+            </Button>
+            <Button 
+              icon={<FileExcelOutlined />} 
+              onClick={handleDownloadTemplate}
+              loading={downloadingTemplate}
+              style={{ color: '#52c41a', borderColor: '#52c41a' }}
+            >
+              Excel Template
             </Button>
           </Space>
           

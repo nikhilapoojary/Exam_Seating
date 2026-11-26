@@ -44,7 +44,7 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
               const usn = seatAlloc?.usn || '';
               const branch = seatAlloc?.branch || '';
               const subject = seatAlloc?.subject || '';
-              const displayName = usn ? usn.slice(-6) : '—';
+              const displayName = usn || '—';
               const isHighlighted = searchUsn && usn && usn.toUpperCase().includes(searchUsn);
               const bgColor = usn ? getBranchColor(branch) : '#f5f5f5';
 
@@ -66,12 +66,12 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
                     transition: 'all 0.3s',
                     cursor: 'default'
                   }}
-                  title={usn ? `${seatAlloc?.student_name || ''} (${branch})` : 'Empty Seat'}
+                  title={usn ? `${usn} - ${seatAlloc?.student_name || ''} (${branch})` : 'Empty Seat'}
                 >
                   {usn ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{displayName}</span>
-                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2 }}>{subject}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2', width: '100%', padding: '0 2px' }}>
+                      <span style={{ fontSize: '10.5px', fontWeight: 'bold', whiteSpace: 'nowrap', letterSpacing: '-0.2px' }}>{displayName}</span>
+                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2, whiteSpace: 'nowrap' }}>{subject}</span>
                     </div>
                   ) : (
                     <span style={{ fontSize: '12px' }}>—</span>
@@ -164,8 +164,13 @@ const AllocationViewer = ({ classrooms, roomSeats, allocations, searchUsn = '' }
     return <div style={{ padding: 24, textAlign: 'center' }}>No allocations to preview.</div>;
   }
 
+  const studentAlloc = searchUsn ? allocations.find(a => a.usn && a.usn.toUpperCase().includes(searchUsn.toUpperCase())) : null;
+  const initialRoomKey = (studentAlloc && studentAlloc.room_id)
+    ? studentAlloc.room_id.toString()
+    : (uniqueRooms[0] ? uniqueRooms[0][0].toString() : undefined);
+
   return (
-    <Tabs type="card">
+    <Tabs type="card" defaultActiveKey={initialRoomKey}>
       {uniqueRooms.map(([roomId, roomNum]) => (
         <Tabs.TabPane tab={roomNum} key={roomId.toString()}>
           {renderRoomGrid(roomId)}

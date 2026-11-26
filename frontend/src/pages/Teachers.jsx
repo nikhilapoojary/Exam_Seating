@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Upload, message, Button, Table, Select, Space, Typography, Tag, Popconfirm, Row, Col, Avatar, Drawer } from 'antd';
-import { InboxOutlined, FilePdfOutlined, FileWordOutlined, SyncOutlined, CalendarOutlined, DeleteOutlined } from '@ant-design/icons';
+import { InboxOutlined, FilePdfOutlined, FileWordOutlined, SyncOutlined, CalendarOutlined, DeleteOutlined, FileExcelOutlined } from '@ant-design/icons';
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 
 const { Title, Text } = Typography;
 const { Dragger } = Upload;
@@ -207,6 +208,32 @@ export default function Teachers() {
     }
   };
 
+  const handleDownloadTemplate = () => {
+    try {
+      const ws = XLSX.utils.aoa_to_sheet([['Faculty Name', 'Initial']]);
+      ws['!cols'] = [{ wch: 30 }, { wch: 16 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Teachers');
+      XLSX.writeFile(wb, 'teacher_template.xlsx');
+      message.success('Excel template downloaded successfully');
+    } catch (err) {
+      console.error(err);
+      API.get('/api/teachers/template', { responseType: 'blob' })
+        .then(res => {
+          const url = window.URL.createObjectURL(new Blob([res.data]));
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', 'teacher_template.xlsx');
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          window.URL.revokeObjectURL(url);
+          message.success('Excel template downloaded successfully');
+        })
+        .catch(() => message.error('Failed to download Excel template'));
+    }
+  };
+
   const uploadProps = {
     name: 'file',
     multiple: false,
@@ -324,7 +351,7 @@ export default function Teachers() {
 
       <Card title="1. Upload Teachers" style={{ marginBottom: 24 }}>
         <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
-          Upload an Excel file containing teacher details. Required columns: <b>NAME</b> (and optionally <b>INIT</b>).
+          Upload an Excel file containing teacher details. Required columns: <b>Faculty Name</b>, <b>Initial</b>.
         </Text>
         <Dragger {...uploadProps}>
           <p className="ant-upload-drag-icon">
@@ -332,6 +359,15 @@ export default function Teachers() {
           </p>
           <p className="ant-upload-text">Click or drag Excel file to this area to upload</p>
         </Dragger>
+        <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-start' }}>
+          <Button 
+            icon={<FileExcelOutlined />} 
+            onClick={handleDownloadTemplate}
+            style={{ color: '#52c41a', borderColor: '#52c41a' }}
+          >
+            Excel Template
+          </Button>
+        </div>
       </Card>
 
       <Card 
