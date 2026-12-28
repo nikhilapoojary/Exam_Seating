@@ -1,228 +1,78 @@
 # Exam Seating & Invigilation Management System
 
-A full-stack web application that automates exam seating arrangements and invigilation duty allocation for educational institutions. It replaces manual seating charts with an intelligent algorithm that spreads students across classrooms and prevents students writing the same examination from sitting next to each other.
+## Project Overview
+**Exam Seating** is a full-stack web application designed to automate and optimize the process of assigning exam seats to students and allocating invigilation duties to teachers in an educational institution. The system aims to eliminate the manual effort of creating seating charts by algorithmically distributing students across available classrooms, actively avoiding placing students writing the same exam directly next to each other to minimize conflicts and cheating. Additionally, it streamlines invigilation management by fairly assigning teachers to classrooms.
 
-*Built as a DBMS academic project at St. Joseph Engineering College, Mangaluru.*
-
-**Live Demo:** 
-[automaticexamseating.netlify.app](https://automaticexamseating.netlify.app) 
-
-
-| Admin Dashboard & Management | Seating Allocation & Invigilation |
-| :---: | :---: |
-| ![Project Overview 1](docs/screenshots/Project%20Overview%201.png) | ![Project Overview 2](docs/screenshots/Project%20Overview%202.png) |
+## Technology Stack
+*   **Backend:** Python with **Flask** 
+    *   **SQLAlchemy** for database modeling.
+    *   **Pandas** for processing Excel files.
+    *   **ReportLab / xlsxwriter** for generating PDF and Excel seating charts/reports.
+*   **Frontend:** **React** (initialized with Vite)
+    *   **Ant Design** (`antd`) for professional, responsive UI components.
+    *   **React Router** for navigation.
+    *   **Axios** for API calls.
+*   **Database:** Relational database (managed via SQLAlchemy) handling models for Students, Teachers, Classrooms, Exams, Seats, Seating Allocations, and Invigilation Duties.
 
 ---
 
-## 📑 Table of Contents
-
-- [Features](#-features)
-  - [Admin Portal](#admin-portal)
-  - [Student Portal](#student-portal)
-  - [Teacher Portal](#teacher-portal)
-
-- [Tech Stack](#-tech-stack)
-- [Seating Algorithm](#-seating-algorithm)
-- [Project Structure](#-project-structure)
-- [Getting Started](#-getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Installation & Setup](#installation--setup)
-- [Excel File Formats](#-excel-file-formats)
-- [Database Design](#-database-design)
-- [Author](#-author)
-
-
-
-## ✨ Features
-
-### Admin Portal
-- **Student Management:** Bulk upload student lists (USN and name) from `.xlsx` spreadsheets. Duplicates and existing records are skipped automatically. View, filter, and delete records as needed.
-
-- **Classroom Configuration:** Define room number, seats per bench (2 or 3), and number of benches in left, middle, and right columns. Individual seats with bench positions are auto-generated from physical room configurations.
-
-- **Timetable Management:** Upload full exam schedules via Excel (dates, sessions `MN`/`AN`, subjects, branches, semester), or manually add, edit, and delete single exam records.
-
-- **Smart Seating Allocation:** One-click automated seating allocation for any date and session, complete with instant conflict detection and room allocation reports.
-
-- **Two Allocation Modes:**
-  - *Mixed Semesters / Interleaved:* Alternates students between branches and subjects across bench positions to minimize adjacent peers writing the same paper.
-  - *Semester-Wise:* Allocates classrooms block-by-block based on semester groups.
-
-- **Invigilation Duty Allocation:** Automatically and fairly assigns faculty invigilators to occupied classrooms per exam session, balancing the workload across all teachers with manual reassignment options.
-
-- **Reports & Downloads:** Export clean, printable seating charts in **PDF** and **Excel (.xlsx)** formats, plus full **Invigilation Duty Reports** for notice boards and faculty distribution.
-
-
-
-### Student Portal
-- Students can look up their specific seat by entering their **USN**.
-- Instantly displays classroom room number, bench number, seat position, subject, date, and exam session.
-
-
-
-### Teacher Portal
-- Faculty members can enter their **initials** (e.g. `STS`, `DKS`) or name.
-- View upcoming invigilation duties, assigned classroom numbers, dates, and session timings (`Morning` / `Afternoon`).
-
-
-
-## 🛠️ Tech Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React (Vite), Ant Design (`antd`), React Router, Axios |
-| **Backend** | Python, Flask, SQLAlchemy, Flask-CORS |
-| **Data Processing** | Pandas, OpenPyXL (Excel imports) |
-| **Reports** | ReportLab (PDF generation), xlsxwriter (Excel export) |
-| **Database** | MySQL / TiDB Cloud |
-| **Authentication** | JWT (JSON Web Tokens), Bcrypt |
-
-
-
-
-## 🧠 Seating Algorithm
-
-When seating allocation is triggered for an exam session, the backend:
-1. **Queries Session Exams:** Retrieves all subjects scheduled on that date and session.
-
-2. **Collects Eligible Students:** Pulls students belonging to the relevant departments and semesters.
-
-3. **Maps Seat Coordinates:** Fetches all available benches and seat positions in configured classrooms.
-
-4. **Interleaves Subjects:**
-   - Groups students by exam subject.
-   - Alternates placement across adjacent seats and benches so students sitting beside each other never write the same exam paper.
-
-5. **Conflict Reporting:** Audits generated seating and generates a summary of allocations and any unavoidable adjacencies.
-
-6. **Invigilation Fairness:** Tracks global duty counts so teachers with the fewest duties are assigned first.
-
-
-
-## 📁 Project Structure
-
-```text
-Exam_Seating/
-├── backend/
-│   ├── app.py                  # Flask entry point & CORS configuration
-│   ├── routes.py               # Core routes (Students, Classrooms, Exams, Seating)
-│   ├── routes_teacher.py       # Teacher management & invigilation duty routes
-│   ├── routes_auth.py          # Admin & teacher authentication routes
-│   ├── models.py               # SQLAlchemy schema definitions
-│   ├── config.py               # Database URI & environment configs
-│   ├── auth_utils.py           # JWT token verification & Bcrypt helpers
-│   └── requirements.txt        # Python backend dependencies
-├── frontend/
-│   ├── src/
-│   │   ├── pages/              # Admin, Student Portal, Teacher Portal pages
-│   │   ├── components/         # Shared UI components & layouts
-│   │   ├── App.jsx             # React routing & application layout
-│   │   └── main.jsx            # React root mount
-│   ├── package.json            # Node.js dependencies & scripts
-│   └── vite.config.js          # Vite build config
-├── docs/
-│   └── screenshots/            # Project overview images
-├── .gitignore
-└── README.md
-
-
-
-## 🚀 Getting Started
-
-### Prerequisites
-- **Python 3.10+**
-- **Node.js 18+** and **npm**
-- **MySQL 8+** (or TiDB Cloud)
-
-
-### 1. Clone the Repository
-
-git clone https://github.com/nikhilapoojary/Exam_Seating.git
-cd Exam_Seating
-
-
-### 2. Set Up the Database
-Create a MySQL database:
-
-CREATE DATABASE exam_seating;
-
-
-### 3. Run the Backend
-
-cd backend
-python -m venv venv
-
-# Windows:
-venv\Scripts\activate
-# macOS / Linux:
-# source venv/bin/activate
-
-pip install -r requirements.txt
-
-
-Create a `.env` file in `backend/`:
-env_exxample:
-
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=your_password
-DB_NAME=exam_seating
-SECRET_KEY=your_secret_key_here
-
-
-Start the Flask server:
-
-python app.py
-
-Backend will run at: `http://localhost:5000`
-
-
-### 4. Run the Frontend
-
-cd ../frontend
-npm install
-npm run dev
-
-Open your browser at: `http://localhost:5173`
-
-
-
-## 📊 Excel File Formats
-
-### Sample Excel Templates
-
-| 1. Student Excel Format | 2. Teacher Excel Format |
-| :---: | :---: |
-| ![Student Excel Format](docs/screenshots/Student_Excel_file.png) | ![Teacher Excel Format](docs/screenshots/Teacher_Excel_file.png) |
-| **3. Timetable Excel Format** | **4. Classroom Excel Format** |
-| ![Timetable Excel Format](docs/screenshots/TimeTable_Excel_file.png) | ![Classroom Excel Format](docs/screenshots/Classroom_Excel_file.png) |
+## Core Features
+
+### 1. Student Management
+*   **Bulk Upload:** Administrators can upload student records in bulk via `.xlsx` Excel files. The backend extracts the USN (University Seat Number) and Name, automatically skipping duplicates.
+*   **Record Management:** View the list of all students and delete specific student records as needed.
+
+### 2. Classroom Configuration & Auto-Seat Generation
+*   **Dynamic Layouts:** When adding a classroom, you can specify exactly how it is laid out physically:
+    *   Room Number
+    *   Number of seats per bench (usually 2 or 3)
+    *   Number of benches in the Left, Middle, and Right columns.
+*   **Auto-Seat Generation:** Based on the configuration, the system automatically calculates the capacity and generates individual `Seat` records for every specific position on every bench in the room.
+
+### 3. Exam & Timetable Management
+*   **Timetable Upload:** You can upload an entire exam schedule via Excel. The system uses a parser to figure out the dates, sessions (Morning - `MN`, Afternoon - `AN`), subjects, and the branches associated with each exam.
+*   **Manual Entry & Editing:** You can also manually add, update, or delete single exam entries, including assigning an exam to a specific semester, branch, and subject code.
+
+### 4. Smart Seating Allocation Algorithm
+*   **Conflict Prevention:** The core feature is the seating generation route. When triggered for a specific date and session, the algorithm attempts to assign students to seats in a way that minimizes adjacent students writing the same subject.
+*   **Two Allocation Modes:**
+    *   **Mixed Semesters:** The system gathers all students writing exams in that session, groups them by subject, and intelligently interleaves them. It places the first student of each subject at the first seat position, the next at the second position, etc., cycling through the subjects to maximize the distance between students taking the same paper.
+    *   **Semester-Wise:** Allocates classrooms block-by-block based on the semester, then groups the students by subject within their specific semester block.
+*   **Conflict Tracking:** After generation, the system returns a report detailing how many successful allocations were made and flags any "conflicts" (cases where it had no choice but to seat students taking the same exam on the same bench).
+
+### 5. Teacher & Invigilation Management
+*   **Teacher Roster:** Bulk upload teachers via Excel containing their Names, Initials, and Emails.
+*   **Fair Invigilation Allocation:** The system can automatically assign teachers to rooms for specific exam sessions. The algorithm ensures global fairness by prioritizing teachers who currently have the fewest assigned duties.
+*   **Manual Overrides:** Administrators can manually edit teacher assignments for any specific room/session.
+
+### 6. Dedicated Portals (Student & Teacher)
+*   **Student Portal:** A dedicated page where students can enter their USN and instantly find their exam room, seat number, and timetable.
+*   **Teacher Portal:** A dedicated page where teachers can log in using their initials to view their upcoming invigilation duties, dates, sessions, and assigned rooms.
+
+### 7. Reporting & Exports
+*   The system can generate final seating charts in both **PDF** and **Excel (.xlsx)** formats, making it easy to print and display on notice boards or classroom doors.
+*   It can also generate **Invigilation Duty Reports** in PDF format for record-keeping and distribution to the faculty.
 
 ---
 
-## 🗄️ Database Design
+## How it Works (The Workflow)
 
-The relational database models relationships between:
-- **`STUDENT`**: USN, name, branch, semester.
-- **`CLASSROOM`**: Room number, benches per column (left, middle, right), seats per bench.
-- **`SEAT`**: Room ID, bench number, seat position.
-- **`EXAM`**: Subject name, date, session (`FN`/`MN`/`AN`), branch, semester.
-- **`SEATING_ALLOCATION`**: Foreign keys linking student, seat, and exam.
-- **`TEACHER`**: Teacher ID, name, email, credentials.
-- **`INVIGILATION_DUTY`**: Teacher ID, room ID, session key.
+1.  **Setup the Infrastructure:** The admin logs into the system and inputs all the physical Classrooms along with their bench layouts.
 
+2.  **Import the Data:** The admin uploads the `.xlsx` files containing the list of enrolled Students, the Exam Timetable, and the Teachers.
 
+3.  **Generate Seating:** For a given day (e.g., `2026-06-08 Morning Session`), the admin triggers the "Generate Allocation" algorithm.
 
-## 👤 Author
+4.  **Backend Processing:** 
+    *   The backend retrieves all exams happening in that session.
+    *   It pulls the students belonging to those respective branches and semesters.
+    *   It lists all available seats across all configured classrooms.
+    *   It runs the interleaving algorithm to map students to specific seats while minimizing adjacencies for the same subject.
+    *   It clears any old allocations for that session and saves the new ones to the database.
 
-**Nikhil A. Poojary**
-**Anjali R Rai**
-**Shree Shetty** 
-**Vinisha Dias**
-**Archana Gangadharan**  
-*B.E. Artificial Intelligence & Machine Learning*  
-St. Joseph Engineering College, Mangaluru  
+5.  **Assign Invigilators:** The admin triggers the invigilation assignment which fairly distributes available teachers to the used rooms.
 
-
-**-GitHub:**
-   [@nikhilapoojary](https://github.com/nikhilapoojary)
-
+6.  **Output & Access:** 
+    *   Admin downloads PDF/Excel charts to physically distribute.
+    *   Students use the **Student Portal** to check their specific seats online.
+    *   Teachers use the **Teacher Portal** to verify their duty roster online.

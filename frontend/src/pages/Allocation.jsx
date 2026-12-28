@@ -393,7 +393,7 @@ const Allocation = () => {
               const usn = seatAlloc?.usn || '';
               const branch = seatAlloc?.branch || '';
               const subject = seatAlloc?.subject || '';
-              const displayName = usn || '—';
+              const displayName = usn ? usn.slice(-6) : '—';
               const isHighlighted = searchUsn && usn && usn.toUpperCase().includes(searchUsn);
               const bgColor = usn ? getBranchColor(branch) : '#f5f5f5';
 
@@ -426,12 +426,12 @@ const Allocation = () => {
                     transition: 'all 0.3s',
                     cursor: usn ? 'grab' : 'default'
                   }}
-                  title={usn ? `${usn} - ${seatAlloc.student_name} (${branch})` : 'Empty Seat'}
+                  title={usn ? `${seatAlloc.student_name} (${branch})` : 'Empty Seat'}
                 >
                   {usn ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2', width: '100%', padding: '0 2px' }}>
-                      <span style={{ fontSize: '10.5px', fontWeight: 'bold', whiteSpace: 'nowrap', letterSpacing: '-0.2px' }}>{displayName}</span>
-                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2, whiteSpace: 'nowrap' }}>{subject}</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: '1.2' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 'bold' }}>{displayName}</span>
+                      <span style={{ fontSize: '9px', opacity: 0.85, marginTop: 2 }}>{subject}</span>
                     </div>
                   ) : (
                     <span style={{ fontSize: '12px' }}>—</span>
