@@ -358,6 +358,7 @@ def allocate_invigilation():
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @invigilation_bp.route('/api/invigilation', methods=['GET'])
+@admin_required
 def get_invigilation():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')
@@ -428,6 +429,7 @@ def delete_invigilation_session(session_key):
 
 
 @invigilation_bp.route('/api/reports/invigilation/pdf', methods=['GET'])
+@admin_required
 def download_invigilation_pdf():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')
@@ -661,6 +663,7 @@ def download_invigilation_pdf():
 
 
 @invigilation_bp.route('/api/reports/invigilation/word', methods=['GET'])
+@admin_required
 def download_invigilation_word():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')
@@ -870,6 +873,7 @@ def download_invigilation_word():
 
 
 @invigilation_bp.route('/api/reports/invigilation/excel', methods=['GET'])
+@admin_required
 def download_invigilation_excel():
     try:
         session_key = request.args.get('session_key', 'GLOBAL')

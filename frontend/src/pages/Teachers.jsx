@@ -156,26 +156,60 @@ export default function Teachers() {
     }
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     const sessionKey = 'GLOBAL';
     if (duties.length === 0) {
       message.warning('No invigilation duties to download.');
       return;
     }
-    const timestamp = Date.now();
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    window.open(`${API_URL}/api/reports/invigilation/pdf?session_key=${sessionKey}&t=${timestamp}`, '_blank');
+    try {
+      message.loading('Generating PDF...', 1.5);
+      const res = await API.get('/api/reports/invigilation/pdf', {
+        params: { session_key: sessionKey },
+        responseType: 'blob',
+      });
+      const blobUrl = window.URL.createObjectURL(
+        new Blob([res.data], { type: 'application/pdf' })
+      );
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.setAttribute('download', `invigilation_${sessionKey}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      message.error('Failed to download PDF');
+    }
   };
 
-  const handleDownloadWord = () => {
+  const handleDownloadWord = async () => {
     const sessionKey = 'GLOBAL';
     if (duties.length === 0) {
       message.warning('No invigilation duties to download.');
       return;
     }
-    const timestamp = Date.now();
-    const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-    window.open(`${API_URL}/api/reports/invigilation/word?session_key=${sessionKey}&t=${timestamp}`, '_blank');
+    try {
+      message.loading('Generating Word Document...', 1.5);
+      const res = await API.get('/api/reports/invigilation/word', {
+        params: { session_key: sessionKey },
+        responseType: 'blob',
+      });
+      const blobUrl = window.URL.createObjectURL(
+        new Blob([res.data], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        })
+      );
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.setAttribute('download', `invigilation_${sessionKey}.docx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      message.error('Failed to download Word Document');
+    }
   };
 
   const handleDeleteTeacher = async (teacherId) => {
