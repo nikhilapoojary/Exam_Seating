@@ -198,6 +198,7 @@ def delete_student_group():
 # CLASSROOMS ROUTES
 # =====================================================================
 @classrooms_bp.route('/api/classrooms', methods=['GET'])
+@admin_required
 def get_classrooms():
     try:
         classrooms = Classroom.query.all()
@@ -496,6 +497,7 @@ def update_classroom(room_id):
 # EXAMS ROUTES
 # =====================================================================
 @exams_bp.route('/api/exams', methods=['GET'])
+@admin_required
 def get_exams():
     try:
         exams = Exam.query.order_by(Exam.date).all()
@@ -967,6 +969,7 @@ def generate_allocation():
 
 
 @allocation_bp.route('/api/allocation/session', methods=['GET'])
+@admin_required
 def get_session_allocation():
     try:
         date_str = request.args.get('date')
@@ -1341,6 +1344,7 @@ def generate_excel_workbook(date_str, session, allocations, global_mode=False):
     return output
 
 @reports_bp.route('/api/reports/session/excel', methods=['GET'])
+@admin_required
 def download_session_excel():
     try:
         date_str = request.args.get('date')
@@ -1496,6 +1500,7 @@ def append_session_pdf_story(date_str, session, allocations, story, styles, glob
 
 
 @reports_bp.route('/api/reports/session/pdf', methods=['GET'])
+@admin_required
 def download_session_pdf():
     try:
         date_str = request.args.get('date')
@@ -1547,6 +1552,7 @@ def download_session_pdf():
 
 
 @reports_bp.route('/api/reports/all_sessions/excel', methods=['GET'])
+@admin_required
 def download_all_sessions_excel():
     try:
         global_keys = get_global_session_keys()
@@ -1577,6 +1583,7 @@ def download_all_sessions_excel():
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @reports_bp.route('/api/reports/all_sessions/pdf', methods=['GET'])
+@admin_required
 def download_all_sessions_pdf():
     try:
         global_keys = get_global_session_keys()
@@ -1650,6 +1657,7 @@ def get_global_session_keys():
     return pattern_to_sessions[largest_pattern]
 
 @reports_bp.route('/api/reports/sessions_status', methods=['GET'])
+@admin_required
 def get_sessions_status():
     try:
         # Get all distinct sessions from exams
@@ -1698,6 +1706,7 @@ def get_sessions_status():
 
 
 @allocation_bp.route('/api/allocation/all_sessions', methods=['GET'])
+@admin_required
 def get_all_sessions():
     try:
         allocated_exams = db.session.query(Exam.date, Exam.session).join(SeatingAllocation).distinct().all()
@@ -1724,6 +1733,7 @@ def get_all_sessions():
 
 
 @allocation_bp.route('/api/allocation/global_pattern', methods=['GET'])
+@admin_required
 def get_global_pattern():
     try:
         global_keys = get_global_session_keys()
@@ -1866,6 +1876,7 @@ def generate_all_allocations():
         logging.error(f"Error: {str(e)}", exc_info=True)
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 @allocation_bp.route('/api/allocation/detect_mode', methods=['GET'])
+@admin_required
 def detect_allocation_mode():
     """Auto-detect whether allocations are 'all' (global/same for all days) or 'single' (per session)."""
     try:
@@ -2164,6 +2175,7 @@ def generate_word_document(date_str, session, allocations, global_mode=False):
     return output
 
 @reports_bp.route('/api/reports/session/word', methods=['GET'])
+@admin_required
 def download_session_word():
     try:
         date_str = request.args.get('date')
@@ -2197,6 +2209,7 @@ def download_session_word():
         return jsonify({"success": False, "error": "An internal server error occurred"}), 500
 
 @reports_bp.route('/api/reports/all_sessions/word', methods=['GET'])
+@admin_required
 def download_all_sessions_word():
     try:
         global_keys = get_global_session_keys()

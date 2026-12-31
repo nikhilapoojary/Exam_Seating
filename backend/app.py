@@ -16,19 +16,19 @@ app.config.from_object(Config)
 
 limiter.init_app(app)
 
-CORS(app, resources={
-    r"/*": {
-        "origins": [
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "https://automaticseatingarrangement.netlify.app",
-            "https://automaticexamseating.netlify.app"
-        ],
-        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        "allow_headers": ["Content-Type", "Authorization"],
-        "supports_credentials": True
-    }
-})
+ALLOWED_ORIGINS = app.config["ALLOWED_ORIGINS"]
+
+CORS(
+    app,
+    resources={
+        r"/api/*": {
+            "origins": ALLOWED_ORIGINS,
+            "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+            "allow_headers": ["Content-Type", "Authorization", "X-Requested-With"],
+            "supports_credentials": True,
+        }
+    },
+)
 
 db.init_app(app)
 
@@ -69,15 +69,10 @@ def health():
 def test():
     try:
         db.session.execute(db.text('SELECT 1'))
-        return jsonify({
-            "message": "DB connected successfully!"
-        }), 200
-
-    except Exception as e:
-        return jsonify({
-            "error": str(e)
-        }), 500
-
+        return jsonify({"message": "DB connected successfully!"})
+    except Exception:
+        app.logger.exception("Database health check failed")
+        return jsonify({"error": "Database connection failed"}), 500
 
 if __name__ == '__main__':
     # Default to False for production safety unless explicitly enabled
