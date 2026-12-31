@@ -16,24 +16,6 @@ app.config.from_object(Config)
 
 limiter.init_app(app)
 
-<<<<<<< HEAD
-# Support both local frontend and deployed Netlify domains
-ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "https://automaticseatingarrangement.netlify.app",
-    "https://automaticexamseating.netlify.app"
-]
-
-CORS(app, resources={
-    r"/*": {
-        "origins": ALLOWED_ORIGINS + [r"^https:\/\/.*\.netlify\.app$"],
-        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-        "allow_headers": ["Content-Type", "Authorization", "X-Requested-With"],
-        "supports_credentials": True
-    }
-})
-=======
 ALLOWED_ORIGINS = app.config["ALLOWED_ORIGINS"]
 
 CORS(
@@ -47,7 +29,6 @@ CORS(
         }
     },
 )
->>>>>>> 3286c45 (fix: harden CORS, enforce SECRET_KEY, protect admin routes)
 
 @app.after_request
 def add_cors_headers(response):
@@ -90,14 +71,9 @@ def test():
     try:
         db.session.execute(db.text('SELECT 1'))
         return jsonify({"message": "DB connected successfully!"})
-<<<<<<< HEAD
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-=======
     except Exception:
         app.logger.exception("Database health check failed")
         return jsonify({"error": "Database connection failed"}), 500
->>>>>>> 3286c45 (fix: harden CORS, enforce SECRET_KEY, protect admin routes)
 
 if __name__ == '__main__':
     # Default to False for production safety unless explicitly enabled
